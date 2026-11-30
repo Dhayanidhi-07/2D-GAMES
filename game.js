@@ -39,6 +39,46 @@ const LEVEL_CONFIGS = Object.freeze([
     movesPerRuleShift: 3,
     tutorial: false,
   }),
+  Object.freeze({
+    number: 3,
+    rows: 7,
+    cols: 7,
+    rules: Object.freeze([
+      Rule.EVEN,
+      Rule.PRIME,
+      Rule.MULTIPLES_OF_3,
+      Rule.GT_5_AND_LT_10,
+    ]),
+    movesPerRuleShift: 2,
+    tutorial: false,
+  }),
+  Object.freeze({
+    number: 4,
+    rows: 8,
+    cols: 8,
+    rules: Object.freeze([
+      Rule.ODD,
+      Rule.PRIME,
+      Rule.MULTIPLES_OF_3,
+      Rule.GT_5_AND_LT_10,
+    ]),
+    movesPerRuleShift: 2,
+    tutorial: false,
+  }),
+  Object.freeze({
+    number: 5,
+    rows: 9,
+    cols: 9,
+    rules: Object.freeze([
+      Rule.EVEN,
+      Rule.ODD,
+      Rule.PRIME,
+      Rule.MULTIPLES_OF_3,
+      Rule.GT_5_AND_LT_10,
+    ]),
+    movesPerRuleShift: 1,
+    tutorial: false,
+  }),
 ]);
 let LEVEL_CONFIG = LEVEL_CONFIGS[0];
 let ROWS = LEVEL_CONFIG.rows;
@@ -250,7 +290,7 @@ function loadLevel(config) {
     }
 
     if (!verifyHazardSolvable(grid, guaranteedPath, ROWS, COLS, RULE_CYCLE, MOVES_PER_RULE_SHIFT)) {
-      throw new RangeError("Unable to generate a hazard-solvable Level 2 board.");
+      throw new RangeError(`Unable to generate a hazard-solvable Level ${config.number} board.`);
     }
   }
 }
@@ -1336,7 +1376,7 @@ function drawRuleHud(width) {
   if (level >= 2) {
     drawHudButton(passButton, "PASS", true);
   } else {
-    drawHudButton(levelTwoButton, "LEVEL 2", true);
+    drawHudButton(levelTwoButton, "STAGE 2", true);
   }
   drawHudButton(restartButton, "RESTART", true);
   drawHudButton(
@@ -1461,7 +1501,11 @@ function drawGameOver(width, height) {
   context.font = "600 10px system-ui, sans-serif";
   context.fillText(`TOTAL TIME  ${formatTime(totalTime)}`, width / 2, panelY + 82);
   context.fillText(`OVERALL ACCURACY  ${accuracyPercent}%`, width / 2, panelY + 104);
-  context.fillText(`LEVELS CLEARED  ${campaignStats.completedLevels}/2`, width / 2, panelY + 126);
+  context.fillText(
+    `ARENAS CLEARED  ${campaignStats.completedLevels}/${LEVEL_CONFIGS.length}`,
+    width / 2,
+    panelY + 126,
+  );
   context.fillStyle = "#ff777f";
   context.font = "700 9px system-ui, sans-serif";
   context.fillText("PRESS R OR RESTART", width / 2, panelY + 150);
@@ -1469,7 +1513,8 @@ function drawGameOver(width, height) {
 
 function getLevelClearLayout(width, height) {
   const panelWidth = Math.min(300, width - 32);
-  const panelHeight = level === 2 ? 286 : 228;
+  const isFinalStage = level === LEVEL_CONFIGS[LEVEL_CONFIGS.length - 1].number;
+  const panelHeight = isFinalStage ? 286 : 228;
   const panel = {
     x: (width - panelWidth) / 2,
     y: (height - panelHeight) / 2,
@@ -1509,7 +1554,8 @@ function drawLevelClearModal(width, height) {
   context.textBaseline = "middle";
   context.fillStyle = "#70d6b3";
   context.font = "700 18px system-ui, sans-serif";
-  context.fillText(level === 2 ? "CAMPAIGN COMPLETE" : `LEVEL ${level} CLEAR`, width / 2, panel.y + 29);
+  const isFinalStage = level === LEVEL_CONFIGS[LEVEL_CONFIGS.length - 1].number;
+  context.fillText(isFinalStage ? "CAMPAIGN COMPLETE" : `LEVEL ${level} CLEAR`, width / 2, panel.y + 29);
   context.fillStyle = "#c2cada";
   context.font = "600 10px system-ui, sans-serif";
   context.fillText(`TIME  ${formatTime(completionStats.elapsedSeconds)}`, width / 2, panel.y + 57);
@@ -1541,7 +1587,7 @@ function drawLevelClearModal(width, height) {
   context.font = "600 10px system-ui, sans-serif";
   context.fillText(`SCORE  ${completionStats.finalScore}`, width / 2, panel.y + 173);
 
-  if (level === 2) {
+  if (isFinalStage) {
     context.fillStyle = "#ffd166";
     context.font = "700 13px system-ui, sans-serif";
     context.fillText(`RANK ${completionStats.campaignRank}`, width / 2, panel.y + 194);
@@ -1556,7 +1602,11 @@ function drawLevelClearModal(width, height) {
   context.fill();
   context.fillStyle = "#10251f";
   context.font = "700 10px system-ui, sans-serif";
-  context.fillText(level === 1 ? "START LEVEL 2" : "PLAY AGAIN", width / 2, startButton.y + 17);
+  context.fillText(
+    level === LEVEL_CONFIGS.length ? "PLAY AGAIN" : `START LEVEL ${level + 1}`,
+    width / 2,
+    startButton.y + 17,
+  );
 }
 
 function handlePointerDown(event) {
