@@ -5,6 +5,7 @@ const GameState = Object.freeze({
   TITLE: "TITLE",
   PLAYING: "PLAYING",
   GAME_OVER: "GAME_OVER",
+  LEVEL_CLEAR: "LEVEL_CLEAR",
 });
 
 const GRID_SEED = 0x2d6a4e;
@@ -17,16 +18,34 @@ const Rule = Object.freeze({
   GT_5_AND_LT_10: "GT_5_AND_LT_10",
 });
 
-const LEVEL_CONFIG = Object.freeze({
-  number: 1,
-  rows: 5,
-  cols: 5,
-  rules: Object.freeze([Rule.EVEN, Rule.ODD]),
-  movesPerRuleShift: 2,
-});
-const ROWS = LEVEL_CONFIG.rows;
-const COLS = LEVEL_CONFIG.cols;
-const RULE_CYCLE = LEVEL_CONFIG.rules;
+const LEVEL_CONFIGS = Object.freeze([
+  Object.freeze({
+    number: 1,
+    rows: 5,
+    cols: 5,
+    rules: Object.freeze([Rule.EVEN, Rule.ODD]),
+    movesPerRuleShift: 2,
+    tutorial: true,
+  }),
+  Object.freeze({
+    number: 2,
+    rows: 20,
+    cols: 20,
+    rules: Object.freeze([
+      Rule.EVEN,
+      Rule.ODD,
+      Rule.MULTIPLES_OF_3,
+      Rule.PRIME,
+      Rule.GT_5_AND_LT_10,
+    ]),
+    movesPerRuleShift: 5,
+    tutorial: false,
+  }),
+]);
+let LEVEL_CONFIG = LEVEL_CONFIGS[0];
+let ROWS = LEVEL_CONFIG.rows;
+let COLS = LEVEL_CONFIG.cols;
+let RULE_CYCLE = LEVEL_CONFIG.rules;
 const RULE_LABELS = Object.freeze({
   [Rule.EVEN]: "EVEN",
   [Rule.ODD]: "ODD",
@@ -34,7 +53,7 @@ const RULE_LABELS = Object.freeze({
   [Rule.PRIME]: "PRIME",
   [Rule.GT_5_AND_LT_10]: ">5 AND <10",
 });
-const MOVES_PER_RULE_SHIFT = LEVEL_CONFIG.movesPerRuleShift;
+let MOVES_PER_RULE_SHIFT = LEVEL_CONFIG.movesPerRuleShift;
 const HUD_HEIGHT = 110;
 const TUTORIAL_TIP_HEIGHT = 54;
 const TUTORIAL_TIP_GAP = 8;
@@ -162,11 +181,26 @@ function createGrid(rows, cols) {
   );
 }
 
-const grid = createGrid(ROWS, COLS);
-grid[0][0].isStart = true;
-grid[0][0].visited = true;
-grid[ROWS - 1][COLS - 1].isGoal = true;
-const guaranteedPath = seedSolvableGrid(grid, RULE_CYCLE, MOVES_PER_RULE_SHIFT, GRID_SEED);
+let grid;
+let guaranteedPath;
+
+function loadLevel(config) {
+  LEVEL_CONFIG = config;
+  ROWS = config.rows;
+  COLS = config.cols;
+  RULE_CYCLE = config.rules;
+  MOVES_PER_RULE_SHIFT = config.movesPerRuleShift;
+  grid = createGrid(ROWS, COLS);
+  grid[0][0].isStart = true;
+  grid[0][0].visited = true;
+  grid[ROWS - 1][COLS - 1].isGoal = true;
+  guaranteedPath = seedSolvableGrid(
+    grid,
+    RULE_CYCLE,
+    MOVES_PER_RULE_SHIFT,
+    GRID_SEED + config.number,
+  );
+}
 
 let activeRuleIndex = 0;
 let movesSinceRuleShift = 0;
@@ -174,7 +208,10 @@ let score = 0;
 let lives = STARTING_LIVES;
 let level = LEVEL_CONFIG.number;
 let elapsedSeconds = 0;
-let tutorialTipVisible = true;
+let validMoveCount = 0;
+let invalidMoveCount = 0;
+let completionStats = null;
+let tutorialTipVisible = LEVEL_CONFIG.tutorial;
 const moveHistory = [];
 
 const MOVE_DURATION = 0.16;
@@ -196,6 +233,8 @@ let invalidFlashTimer = 0;
 let invalidShakeTimer = 0;
 let invalidShakeDirection = { x: 0, y: 0 };
 
+loadLevel(LEVEL_CONFIG);
+
 function captureGameState() {
   const visitedTiles = [];
   for (const row of grid) {
@@ -214,6 +253,9 @@ function captureGameState() {
     lives,
     level,
     elapsedSeconds,
+    validMoveCount,
+    invalidMoveCount,
+    completionStats,
     gameState,
     visitedTiles,
   };
@@ -227,6 +269,9 @@ function restoreGameState(snapshot) {
   lives = snapshot.lives;
   level = snapshot.level;
   elapsedSeconds = snapshot.elapsedSeconds;
+  validMoveCount = snapshot.validMoveCount;
+  invalidMoveCount = snapshot.invalidMoveCount;
+  completionStats = snapshot.completionStats;
   gameState = snapshot.gameState;
   queuedMove = null;
   invalidFlashTimer = 0;
@@ -248,14 +293,21 @@ function undoMove() {
   }
 }
 
-function restartGame() {
+function startLevel(config, resetRunStats) {
+  loadLevel(config);
   moveHistory.length = 0;
   activeRuleIndex = 0;
   movesSinceRuleShift = 0;
-  score = 0;
-  lives = STARTING_LIVES;
-  level = LEVEL_CONFIG.number;
+  level = config.number;
+  if (resetRunStats) {
+    score = 0;
+    lives = STARTING_LIVES;
+  }
   elapsedSeconds = 0;
+  validMoveCount = 0;
+  invalidMoveCount = 0;
+  completionStats = null;
+  tutorialTipVisible = config.tutorial;
   Object.assign(player, {
     row: 0,
     col: 0,
@@ -271,11 +323,18 @@ function restartGame() {
   invalidFlashTimer = 0;
   invalidShakeTimer = 0;
   invalidShakeDirection = { x: 0, y: 0 };
+}
 
-  for (const row of grid) {
-    for (const tile of row) {
-      tile.visited = tile.isStart;
-    }
+function restartGame() {
+  startLevel(LEVEL_CONFIG, true);
+}
+
+function startNextLevel() {
+  const nextLevel = LEVEL_CONFIGS.find((config) => config.number === level + 1);
+  if (nextLevel) {
+    startLevel(nextLevel, false);
+  } else {
+    restartGame();
   }
 }
 
@@ -293,7 +352,7 @@ function update(dt) {
   invalidFlashTimer = Math.max(0, invalidFlashTimer - dt);
   invalidShakeTimer = Math.max(0, invalidShakeTimer - dt);
 
-  if (gameState === GameState.GAME_OVER) {
+  if (gameState === GameState.GAME_OVER || gameState === GameState.LEVEL_CLEAR) {
     return;
   }
 
@@ -313,7 +372,10 @@ function update(dt) {
         activeRuleIndex = (activeRuleIndex + 1) % RULE_CYCLE.length;
       }
 
-      if (queuedMove !== null) {
+      validMoveCount += 1;
+      if (player.row === ROWS - 1 && player.col === COLS - 1) {
+        completeLevel();
+      } else if (queuedMove !== null) {
         const { rowDelta, colDelta } = queuedMove;
         queuedMove = null;
         requestPlayerMove(rowDelta, colDelta);
@@ -329,6 +391,26 @@ function update(dt) {
   }
 }
 
+function completeLevel() {
+  const totalAttempts = validMoveCount + invalidMoveCount;
+  const accuracy = totalAttempts === 0 ? 1 : validMoveCount / totalAttempts;
+  const timeBonus = Math.max(0, Math.round(1000 - elapsedSeconds * 10));
+  const accuracyBonus = Math.round(500 * accuracy);
+  const totalBonus = timeBonus + accuracyBonus;
+
+  score += totalBonus;
+  completionStats = {
+    elapsedSeconds,
+    accuracyPercent: Math.round(accuracy * 100),
+    timeBonus,
+    accuracyBonus,
+    totalBonus,
+    finalScore: score,
+  };
+  queuedMove = null;
+  gameState = GameState.LEVEL_CLEAR;
+}
+
 function startPlayerMove(row, col) {
   moveHistory.push(captureGameState());
   player.fromRow = player.row;
@@ -342,7 +424,7 @@ function startPlayerMove(row, col) {
 }
 
 function requestPlayerMove(rowDelta, colDelta) {
-  if (gameState === GameState.GAME_OVER) {
+  if (gameState === GameState.GAME_OVER || gameState === GameState.LEVEL_CLEAR) {
     return;
   }
 
@@ -373,12 +455,13 @@ function requestPlayerMove(rowDelta, colDelta) {
 }
 
 function triggerInvalidMove(rowDelta, colDelta) {
-  if (gameState === GameState.GAME_OVER) {
+  if (gameState === GameState.GAME_OVER || gameState === GameState.LEVEL_CLEAR) {
     return;
   }
 
   moveHistory.push(captureGameState());
   lives = Math.max(0, lives - 1);
+  invalidMoveCount += 1;
   invalidFlashTimer = INVALID_FLASH_DURATION;
   invalidShakeTimer = INVALID_SHAKE_DURATION;
 
@@ -397,6 +480,11 @@ function triggerInvalidMove(rowDelta, colDelta) {
 
 function handleKeyDown(event) {
   const key = event.key.toLowerCase();
+  if (gameState === GameState.LEVEL_CLEAR && (key === "enter" || key === " ")) {
+    event.preventDefault();
+    startNextLevel();
+    return;
+  }
   if (key === "escape" && tutorialTipVisible) {
     event.preventDefault();
     tutorialTipVisible = false;
@@ -520,11 +608,15 @@ function getGridLayout(width, height) {
   return { gap, cellSize, left, top };
 }
 
-function formatElapsedTime() {
-  const totalSeconds = Math.floor(elapsedSeconds);
+function formatTime(secondsElapsed) {
+  const totalSeconds = Math.floor(secondsElapsed);
   const minutes = String(Math.floor(totalSeconds / 60)).padStart(2, "0");
   const seconds = String(totalSeconds % 60).padStart(2, "0");
   return `${minutes}:${seconds}`;
+}
+
+function formatElapsedTime() {
+  return formatTime(elapsedSeconds);
 }
 
 function getHudLayout(width) {
@@ -774,6 +866,88 @@ function drawGameOver(width, height) {
   context.fillText("Press R or Restart", width / 2, panelY + 82);
 }
 
+function getLevelClearLayout(width, height) {
+  const panelWidth = Math.min(300, width - 32);
+  const panelHeight = 228;
+  const panel = {
+    x: (width - panelWidth) / 2,
+    y: (height - panelHeight) / 2,
+    width: panelWidth,
+    height: panelHeight,
+  };
+  const buttonWidth = Math.min(220, panelWidth - 40);
+
+  return {
+    panel,
+    startButton: {
+      x: (width - buttonWidth) / 2,
+      y: panel.y + panelHeight - 48,
+      width: buttonWidth,
+      height: 34,
+    },
+  };
+}
+
+function drawLevelClearModal(width, height) {
+  if (completionStats === null) {
+    return;
+  }
+
+  const { panel, startButton } = getLevelClearLayout(width, height);
+  context.fillStyle = "rgba(8, 11, 18, 0.82)";
+  context.fillRect(0, 0, width, height);
+
+  drawRoundedRect(panel.x, panel.y, panel.width, panel.height, 16);
+  context.fillStyle = "#202a39";
+  context.fill();
+  context.strokeStyle = "#70d6b3";
+  context.lineWidth = 2;
+  context.stroke();
+
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillStyle = "#70d6b3";
+  context.font = "700 18px system-ui, sans-serif";
+  context.fillText(`LEVEL ${level} CLEAR`, width / 2, panel.y + 29);
+  context.fillStyle = "#c2cada";
+  context.font = "600 10px system-ui, sans-serif";
+  context.fillText(`TIME  ${formatTime(completionStats.elapsedSeconds)}`, width / 2, panel.y + 57);
+  context.fillText(`ACCURACY  ${completionStats.accuracyPercent}%`, width / 2, panel.y + 76);
+
+  context.beginPath();
+  context.moveTo(panel.x + 22, panel.y + 92);
+  context.lineTo(panel.x + panel.width - 22, panel.y + 92);
+  context.strokeStyle = "#39465a";
+  context.lineWidth = 1;
+  context.stroke();
+
+  context.textAlign = "left";
+  context.font = "10px system-ui, sans-serif";
+  context.fillStyle = "#c2cada";
+  context.fillText("TIME BONUS", panel.x + 24, panel.y + 111);
+  context.textAlign = "right";
+  context.fillText(`+${completionStats.timeBonus}`, panel.x + panel.width - 24, panel.y + 111);
+  context.textAlign = "left";
+  context.fillText("ACCURACY BONUS", panel.x + 24, panel.y + 130);
+  context.textAlign = "right";
+  context.fillText(`+${completionStats.accuracyBonus}`, panel.x + panel.width - 24, panel.y + 130);
+
+  context.textAlign = "center";
+  context.fillStyle = "#ffd166";
+  context.font = "700 11px system-ui, sans-serif";
+  context.fillText(`TOTAL BONUS  +${completionStats.totalBonus}`, width / 2, panel.y + 155);
+  context.fillStyle = "#e7edf8";
+  context.font = "600 10px system-ui, sans-serif";
+  context.fillText(`SCORE  ${completionStats.finalScore}`, width / 2, panel.y + 173);
+
+  drawRoundedRect(startButton.x, startButton.y, startButton.width, startButton.height, 9);
+  context.fillStyle = "#70d6b3";
+  context.fill();
+  context.fillStyle = "#10251f";
+  context.font = "700 10px system-ui, sans-serif";
+  context.fillText(level === 1 ? "START LEVEL 2" : "RESTART LEVEL 2", width / 2, startButton.y + 17);
+}
+
 function handlePointerDown(event) {
   if (event.button !== 0) {
     return;
@@ -782,6 +956,17 @@ function handlePointerDown(event) {
   const bounds = canvas.getBoundingClientRect();
   const pointerX = event.clientX - bounds.left;
   const pointerY = event.clientY - bounds.top;
+  if (gameState === GameState.LEVEL_CLEAR) {
+    const { startButton } = getLevelClearLayout(bounds.width, bounds.height);
+    if (
+      pointerX >= startButton.x && pointerX <= startButton.x + startButton.width &&
+      pointerY >= startButton.y && pointerY <= startButton.y + startButton.height
+    ) {
+      startNextLevel();
+    }
+    return;
+  }
+
   const hud = getHudLayout(bounds.width);
   if (
     pointerX >= hud.undoButton.x && pointerX <= hud.undoButton.x + hud.undoButton.width &&
@@ -864,6 +1049,8 @@ function render() {
 
   if (gameState === GameState.GAME_OVER) {
     drawGameOver(width, height);
+  } else if (gameState === GameState.LEVEL_CLEAR) {
+    drawLevelClearModal(width, height);
   }
 }
 
