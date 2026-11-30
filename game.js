@@ -6,6 +6,23 @@ const GameState = Object.freeze({
   PLAYING: "PLAYING",
 });
 
+const ROWS = 20;
+const COLS = 20;
+
+function createGrid(rows, cols) {
+  return Array.from({ length: rows }, (_, row) =>
+    Array.from({ length: cols }, (_, col) => ({
+      row,
+      col,
+      value: 0,
+      isStart: false,
+      isGoal: false,
+      visited: false,
+    })),
+  );
+}
+
+const grid = createGrid(ROWS, COLS);
 let gameState = GameState.TITLE;
 let previousFrameTime = null;
 
