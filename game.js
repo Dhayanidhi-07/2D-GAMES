@@ -4,6 +4,7 @@ const context = canvas.getContext("2d");
 const GameState = Object.freeze({
   TITLE: "TITLE",
   PLAYING: "PLAYING",
+  GAME_OVER: "GAME_OVER",
 });
 
 const ROWS = 20;
@@ -16,6 +17,26 @@ const Rule = Object.freeze({
   PRIME: "PRIME",
   GT_5_AND_LT_10: "GT_5_AND_LT_10",
 });
+
+const RULE_CYCLE = Object.freeze([
+  Rule.EVEN,
+  Rule.ODD,
+  Rule.MULTIPLES_OF_3,
+  Rule.PRIME,
+  Rule.GT_5_AND_LT_10,
+]);
+const RULE_LABELS = Object.freeze({
+  [Rule.EVEN]: "EVEN",
+  [Rule.ODD]: "ODD",
+  [Rule.MULTIPLES_OF_3]: "MULTIPLES OF 3",
+  [Rule.PRIME]: "PRIME",
+  [Rule.GT_5_AND_LT_10]: ">5 AND <10",
+});
+const MOVES_PER_RULE_SHIFT = 5;
+const HUD_HEIGHT = 74;
+const STARTING_LIVES = 3;
+const INVALID_FLASH_DURATION = 0.24;
+const INVALID_SHAKE_DURATION = 0.28;
 
 const rulePredicates = Object.freeze({
   [Rule.EVEN]: (value) => Number.isInteger(value) && value % 2 === 0,
@@ -54,7 +75,7 @@ function createGrid(rows, cols) {
     Array.from({ length: cols }, (_, col) => ({
       row,
       col,
-      value: 0,
+      value: (row * 2 + col) % 10,
       isStart: false,
       isGoal: false,
       visited: false,
@@ -64,7 +85,13 @@ function createGrid(rows, cols) {
 
 const grid = createGrid(ROWS, COLS);
 grid[0][0].isStart = true;
+grid[0][0].visited = true;
 grid[ROWS - 1][COLS - 1].isGoal = true;
+
+let activeRuleIndex = 0;
+let movesSinceRuleShift = 0;
+let score = 0;
+let lives = STARTING_LIVES;
 
 const MOVE_DURATION = 0.16;
 const player = {
@@ -81,6 +108,9 @@ let gameState = GameState.TITLE;
 let previousFrameTime = null;
 let portalAngle = 0;
 let queuedMove = null;
+let invalidFlashTimer = 0;
+let invalidShakeTimer = 0;
+let invalidShakeDirection = { x: 0, y: 0 };
 
 function resizeCanvas() {
   const { width, height } = canvas.getBoundingClientRect();
@@ -93,14 +123,30 @@ function resizeCanvas() {
 
 function update(dt) {
   portalAngle = (portalAngle + dt * 1.8) % (Math.PI * 2);
+  invalidFlashTimer = Math.max(0, invalidFlashTimer - dt);
+  invalidShakeTimer = Math.max(0, invalidShakeTimer - dt);
+
+  if (gameState === GameState.GAME_OVER) {
+    return;
+  }
 
   if (player.progress < 1) {
     player.progress = Math.min(1, player.progress + dt / MOVE_DURATION);
 
-    if (player.progress === 1 && queuedMove !== null) {
-      const { rowDelta, colDelta } = queuedMove;
-      queuedMove = null;
-      startPlayerMove(player.row + rowDelta, player.col + colDelta);
+    if (player.progress === 1) {
+      grid[player.toRow][player.toCol].visited = true;
+      score += 1;
+      movesSinceRuleShift += 1;
+      if (movesSinceRuleShift === MOVES_PER_RULE_SHIFT) {
+        movesSinceRuleShift = 0;
+        activeRuleIndex = (activeRuleIndex + 1) % RULE_CYCLE.length;
+      }
+
+      if (queuedMove !== null) {
+        const { rowDelta, colDelta } = queuedMove;
+        queuedMove = null;
+        requestPlayerMove(rowDelta, colDelta);
+      }
     }
   }
 
@@ -124,13 +170,7 @@ function startPlayerMove(row, col) {
 }
 
 function requestPlayerMove(rowDelta, colDelta) {
-  if (Math.abs(rowDelta) + Math.abs(colDelta) !== 1) {
-    return;
-  }
-
-  const nextRow = player.row + rowDelta;
-  const nextCol = player.col + colDelta;
-  if (nextRow < 0 || nextRow >= ROWS || nextCol < 0 || nextCol >= COLS) {
+  if (gameState === GameState.GAME_OVER) {
     return;
   }
 
@@ -139,7 +179,45 @@ function requestPlayerMove(rowDelta, colDelta) {
     return;
   }
 
+  if (Math.abs(rowDelta) + Math.abs(colDelta) !== 1) {
+    triggerInvalidMove(rowDelta, colDelta);
+    return;
+  }
+
+  const nextRow = player.row + rowDelta;
+  const nextCol = player.col + colDelta;
+  if (nextRow < 0 || nextRow >= ROWS || nextCol < 0 || nextCol >= COLS) {
+    triggerInvalidMove(rowDelta, colDelta);
+    return;
+  }
+
+  const targetTile = grid[nextRow][nextCol];
+  if (!evaluateRule(targetTile.value, RULE_CYCLE[activeRuleIndex])) {
+    triggerInvalidMove(rowDelta, colDelta);
+    return;
+  }
+
   startPlayerMove(nextRow, nextCol);
+}
+
+function triggerInvalidMove(rowDelta, colDelta) {
+  if (gameState === GameState.GAME_OVER) {
+    return;
+  }
+
+  lives = Math.max(0, lives - 1);
+  invalidFlashTimer = INVALID_FLASH_DURATION;
+  invalidShakeTimer = INVALID_SHAKE_DURATION;
+
+  const directionLength = Math.hypot(rowDelta, colDelta);
+  invalidShakeDirection = directionLength === 0
+    ? { x: 0, y: 0 }
+    : { x: colDelta / directionLength, y: rowDelta / directionLength };
+
+  if (lives === 0) {
+    queuedMove = null;
+    gameState = GameState.GAME_OVER;
+  }
 }
 
 function handleKeyDown(event) {
@@ -182,6 +260,8 @@ function drawTile(tile, x, y, size) {
     context.fillStyle = "#167c70";
   } else if (tile.isGoal) {
     context.fillStyle = "#492b68";
+  } else if (tile.visited) {
+    context.fillStyle = "#245447";
   } else {
     context.fillStyle = "#222a38";
   }
@@ -194,7 +274,9 @@ function drawTile(tile, x, y, size) {
     ? "#54dfb2"
     : tile.isGoal
       ? "#b987ff"
-      : "#30394a";
+      : tile.visited
+        ? "#55c99b"
+        : "#30394a";
   context.stroke();
 
   if (tile.isStart) {
@@ -229,19 +311,80 @@ function drawTile(tile, x, y, size) {
 function getGridLayout(width, height) {
   const gap = Math.min(4, Math.max(1, Math.floor(Math.min(width, height) * 0.006)));
   const padding = Math.min(24, Math.min(width, height) * 0.04);
+  const playAreaHeight = Math.max(0, height - HUD_HEIGHT);
   const cellSize = Math.max(
     0,
     Math.min(
       (width - padding * 2 - gap * (COLS - 1)) / COLS,
-      (height - padding * 2 - gap * (ROWS - 1)) / ROWS,
+      (playAreaHeight - padding * 2 - gap * (ROWS - 1)) / ROWS,
     ),
   );
   const gridWidth = cellSize * COLS + gap * (COLS - 1);
   const gridHeight = cellSize * ROWS + gap * (ROWS - 1);
   const left = (width - gridWidth) / 2;
-  const top = (height - gridHeight) / 2;
+  const top = HUD_HEIGHT + (playAreaHeight - gridHeight) / 2;
 
   return { gap, cellSize, left, top };
+}
+
+function drawRuleHud(width) {
+  const inset = Math.min(14, width * 0.04);
+  const panelX = inset;
+  const panelY = 7;
+  const panelWidth = width - inset * 2;
+  const panelHeight = 62;
+  const columnWidth = panelWidth / 3;
+  const activeRule = RULE_CYCLE[activeRuleIndex];
+  const nextRule = RULE_CYCLE[(activeRuleIndex + 1) % RULE_CYCLE.length];
+  const movesRemaining = MOVES_PER_RULE_SHIFT - movesSinceRuleShift;
+
+  drawRoundedRect(panelX, panelY, panelWidth, panelHeight, 8);
+  context.fillStyle = "#202635";
+  context.fill();
+  context.strokeStyle = "#343d50";
+  context.lineWidth = 1;
+  context.stroke();
+
+  context.textBaseline = "middle";
+  context.textAlign = "left";
+  context.font = "700 7px system-ui, sans-serif";
+  context.fillStyle = "#8994aa";
+  context.fillText("ACTIVE RULE", panelX + 10, panelY + 11);
+  context.fillText("NEXT RULE", panelX + columnWidth + 8, panelY + 11);
+  context.fillText("SHIFT IN", panelX + columnWidth * 2 + 6, panelY + 11);
+
+  context.font = "700 9px system-ui, sans-serif";
+  context.fillStyle = "#e7edf8";
+  context.fillText(RULE_LABELS[activeRule], panelX + 10, panelY + 23);
+  context.fillStyle = "#aeb8ca";
+  context.fillText(RULE_LABELS[nextRule], panelX + columnWidth + 8, panelY + 23);
+  context.fillStyle = "#ffd166";
+  context.fillText(`${movesRemaining} MOVES`, panelX + columnWidth * 2 + 6, panelY + 23);
+
+  const barX = panelX + 10;
+  const barY = panelY + 36;
+  const barWidth = panelWidth - 20;
+  drawRoundedRect(barX, barY, barWidth, 3, 1.5);
+  context.fillStyle = "#343d50";
+  context.fill();
+  drawRoundedRect(
+    barX,
+    barY,
+    barWidth * (movesSinceRuleShift / MOVES_PER_RULE_SHIFT),
+    3,
+    1.5,
+  );
+  context.fillStyle = "#70d6b3";
+  context.fill();
+
+  context.textBaseline = "middle";
+  context.font = "700 8px system-ui, sans-serif";
+  context.fillStyle = "#c2cada";
+  context.textAlign = "left";
+  context.fillText(`SCORE ${score}`, panelX + 10, panelY + 53);
+  context.textAlign = "right";
+  context.fillStyle = lives === 1 ? "#ff777f" : "#c2cada";
+  context.fillText(`LIVES ${lives}`, panelX + panelWidth - 10, panelY + 53);
 }
 
 function drawPlayer(cellSize, gap, left, top) {
@@ -258,6 +401,34 @@ function drawPlayer(cellSize, gap, left, top) {
   context.lineWidth = Math.max(1, cellSize * 0.07);
   context.strokeStyle = "#fff2c4";
   context.stroke();
+}
+
+function drawGameOver(width, height) {
+  context.fillStyle = "rgba(10, 12, 19, 0.78)";
+  context.fillRect(0, 0, width, height);
+
+  const panelWidth = Math.min(260, width - 32);
+  const panelHeight = 104;
+  const panelX = (width - panelWidth) / 2;
+  const panelY = (height - panelHeight) / 2;
+  drawRoundedRect(panelX, panelY, panelWidth, panelHeight, 12);
+  context.fillStyle = "#202635";
+  context.fill();
+  context.strokeStyle = "#ff777f";
+  context.lineWidth = 2;
+  context.stroke();
+
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillStyle = "#ff777f";
+  context.font = "700 20px system-ui, sans-serif";
+  context.fillText("GAME OVER", width / 2, panelY + 32);
+  context.fillStyle = "#e7edf8";
+  context.font = "600 12px system-ui, sans-serif";
+  context.fillText(`FINAL SCORE  ${score}`, width / 2, panelY + 60);
+  context.fillStyle = "#aeb8ca";
+  context.font = "10px system-ui, sans-serif";
+  context.fillText("Refresh to play again", width / 2, panelY + 82);
 }
 
 function handlePointerDown(event) {
@@ -291,6 +462,15 @@ function render() {
   context.clearRect(0, 0, width, height);
   context.fillRect(0, 0, width, height);
 
+  const shakeProgress = invalidShakeTimer / INVALID_SHAKE_DURATION;
+  const shakeMagnitude = 9 * shakeProgress * Math.sin((1 - shakeProgress) * Math.PI * 10);
+  const shakeX = invalidShakeDirection.x * shakeMagnitude;
+  const shakeY = invalidShakeDirection.y * shakeMagnitude;
+
+  context.save();
+  context.translate(shakeX, shakeY);
+  drawRuleHud(width);
+
   for (const row of grid) {
     for (const tile of row) {
       const x = left + tile.col * (cellSize + gap);
@@ -300,6 +480,17 @@ function render() {
   }
 
   drawPlayer(cellSize, gap, left, top);
+  context.restore();
+
+  if (invalidFlashTimer > 0) {
+    const flashOpacity = (invalidFlashTimer / INVALID_FLASH_DURATION) * 0.32;
+    context.fillStyle = `rgba(255, 54, 68, ${flashOpacity})`;
+    context.fillRect(0, 0, width, height);
+  }
+
+  if (gameState === GameState.GAME_OVER) {
+    drawGameOver(width, height);
+  }
 }
 
 function gameLoop(timestamp) {
