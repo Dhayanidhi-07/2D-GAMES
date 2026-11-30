@@ -34,7 +34,7 @@ const RULE_LABELS = Object.freeze({
   [Rule.GT_5_AND_LT_10]: ">5 AND <10",
 });
 const MOVES_PER_RULE_SHIFT = 5;
-const HUD_HEIGHT = 92;
+const HUD_HEIGHT = 110;
 const STARTING_LIVES = 3;
 const INVALID_FLASH_DURATION = 0.24;
 const INVALID_SHAKE_DURATION = 0.28;
@@ -171,6 +171,7 @@ let score = 0;
 let lives = STARTING_LIVES;
 let level = 1;
 let elapsedSeconds = 0;
+const moveHistory = [];
 
 const MOVE_DURATION = 0.16;
 const player = {
@@ -190,6 +191,89 @@ let queuedMove = null;
 let invalidFlashTimer = 0;
 let invalidShakeTimer = 0;
 let invalidShakeDirection = { x: 0, y: 0 };
+
+function captureGameState() {
+  const visitedTiles = [];
+  for (const row of grid) {
+    for (const tile of row) {
+      if (tile.visited) {
+        visitedTiles.push(tile.row * COLS + tile.col);
+      }
+    }
+  }
+
+  return {
+    player: { ...player },
+    activeRuleIndex,
+    movesSinceRuleShift,
+    score,
+    lives,
+    level,
+    elapsedSeconds,
+    gameState,
+    visitedTiles,
+  };
+}
+
+function restoreGameState(snapshot) {
+  Object.assign(player, snapshot.player);
+  activeRuleIndex = snapshot.activeRuleIndex;
+  movesSinceRuleShift = snapshot.movesSinceRuleShift;
+  score = snapshot.score;
+  lives = snapshot.lives;
+  level = snapshot.level;
+  elapsedSeconds = snapshot.elapsedSeconds;
+  gameState = snapshot.gameState;
+  queuedMove = null;
+  invalidFlashTimer = 0;
+  invalidShakeTimer = 0;
+  invalidShakeDirection = { x: 0, y: 0 };
+
+  const visitedTiles = new Set(snapshot.visitedTiles);
+  for (const row of grid) {
+    for (const tile of row) {
+      tile.visited = visitedTiles.has(tile.row * COLS + tile.col);
+    }
+  }
+}
+
+function undoMove() {
+  const previousState = moveHistory.pop();
+  if (previousState) {
+    restoreGameState(previousState);
+  }
+}
+
+function restartGame() {
+  moveHistory.length = 0;
+  activeRuleIndex = 0;
+  movesSinceRuleShift = 0;
+  score = 0;
+  lives = STARTING_LIVES;
+  level = 1;
+  elapsedSeconds = 0;
+  Object.assign(player, {
+    row: 0,
+    col: 0,
+    fromRow: 0,
+    fromCol: 0,
+    toRow: 0,
+    toCol: 0,
+    progress: 1,
+  });
+  gameState = GameState.TITLE;
+  queuedMove = null;
+  portalAngle = 0;
+  invalidFlashTimer = 0;
+  invalidShakeTimer = 0;
+  invalidShakeDirection = { x: 0, y: 0 };
+
+  for (const row of grid) {
+    for (const tile of row) {
+      tile.visited = tile.isStart;
+    }
+  }
+}
 
 function resizeCanvas() {
   const { width, height } = canvas.getBoundingClientRect();
@@ -242,6 +326,7 @@ function update(dt) {
 }
 
 function startPlayerMove(row, col) {
+  moveHistory.push(captureGameState());
   player.fromRow = player.row;
   player.fromCol = player.col;
   player.toRow = row;
@@ -288,6 +373,7 @@ function triggerInvalidMove(rowDelta, colDelta) {
     return;
   }
 
+  moveHistory.push(captureGameState());
   lives = Math.max(0, lives - 1);
   invalidFlashTimer = INVALID_FLASH_DURATION;
   invalidShakeTimer = INVALID_SHAKE_DURATION;
@@ -306,6 +392,18 @@ function triggerInvalidMove(rowDelta, colDelta) {
 }
 
 function handleKeyDown(event) {
+  const key = event.key.toLowerCase();
+  if (key === "z" && !event.repeat) {
+    event.preventDefault();
+    undoMove();
+    return;
+  }
+  if (key === "r" && !event.repeat) {
+    event.preventDefault();
+    restartGame();
+    return;
+  }
+
   const directions = {
     w: [-1, 0],
     arrowup: [-1, 0],
@@ -316,7 +414,7 @@ function handleKeyDown(event) {
     d: [0, 1],
     arrowright: [0, 1],
   };
-  const direction = directions[event.key.toLowerCase()];
+  const direction = directions[key];
 
   if (direction) {
     event.preventDefault();
@@ -419,16 +517,67 @@ function formatElapsedTime() {
   return `${minutes}:${seconds}`;
 }
 
-function drawRuleHud(width) {
+function getHudLayout(width) {
   const inset = Math.min(14, width * 0.04);
   const panelX = inset;
   const panelY = 7;
   const panelWidth = width - inset * 2;
-  const panelHeight = 80;
-  const badgeX = panelX + 8;
-  const badgeWidth = 40;
-  const contentX = badgeX + badgeWidth + 8;
-  const contentWidth = panelX + panelWidth - contentX - 8;
+  const panelHeight = 98;
+  const buttonWidth = 48;
+  const buttonHeight = 17;
+  const buttonGap = 6;
+
+  return {
+    panelX,
+    panelY,
+    panelWidth,
+    panelHeight,
+    badgeX: panelX + 8,
+    badgeWidth: 40,
+    contentX: panelX + 56,
+    contentWidth: panelWidth - 72,
+    undoButton: {
+      x: panelX + panelWidth - 10 - buttonWidth * 2 - buttonGap,
+      y: panelY + 73,
+      width: buttonWidth,
+      height: buttonHeight,
+    },
+    restartButton: {
+      x: panelX + panelWidth - 10 - buttonWidth,
+      y: panelY + 73,
+      width: buttonWidth,
+      height: buttonHeight,
+    },
+  };
+}
+
+function drawHudButton(button, label, enabled) {
+  drawRoundedRect(button.x, button.y, button.width, button.height, 5);
+  context.fillStyle = enabled ? "#354052" : "#292f3b";
+  context.fill();
+  context.strokeStyle = enabled ? "#59677e" : "#394151";
+  context.lineWidth = 1;
+  context.stroke();
+  context.fillStyle = enabled ? "#e7edf8" : "#778195";
+  context.font = "700 7px system-ui, sans-serif";
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillText(label, button.x + button.width / 2, button.y + button.height / 2);
+}
+
+function drawRuleHud(width) {
+  const {
+    panelX,
+    panelY,
+    panelWidth,
+    panelHeight,
+    badgeX,
+    badgeWidth,
+    contentX,
+    contentWidth,
+    undoButton,
+    restartButton,
+  } = getHudLayout(width);
   const columnWidth = contentWidth / 3;
   const activeRule = RULE_CYCLE[activeRuleIndex];
   const nextRule = RULE_CYCLE[(activeRuleIndex + 1) % RULE_CYCLE.length];
@@ -495,6 +644,13 @@ function drawRuleHud(width) {
   context.textAlign = "right";
   context.fillStyle = "#c2cada";
   context.fillText(`TIME ${formatElapsedTime()}`, panelX + panelWidth - 10, panelY + 63);
+
+  context.textAlign = "left";
+  context.fillStyle = "#8994aa";
+  context.font = "600 7px system-ui, sans-serif";
+  context.fillText("Z TO UNDO", panelX + 10, panelY + 82);
+  drawHudButton(undoButton, "UNDO", moveHistory.length > 0);
+  drawHudButton(restartButton, "RESTART", true);
 }
 
 function drawPlayer(cellSize, gap, left, top) {
@@ -538,7 +694,7 @@ function drawGameOver(width, height) {
   context.fillText(`FINAL SCORE  ${score}`, width / 2, panelY + 60);
   context.fillStyle = "#aeb8ca";
   context.font = "10px system-ui, sans-serif";
-  context.fillText("Refresh to play again", width / 2, panelY + 82);
+  context.fillText("Press R or Restart", width / 2, panelY + 82);
 }
 
 function handlePointerDown(event) {
@@ -547,9 +703,27 @@ function handlePointerDown(event) {
   }
 
   const bounds = canvas.getBoundingClientRect();
+  const pointerX = event.clientX - bounds.left;
+  const pointerY = event.clientY - bounds.top;
+  const hud = getHudLayout(bounds.width);
+  if (
+    pointerX >= hud.undoButton.x && pointerX <= hud.undoButton.x + hud.undoButton.width &&
+    pointerY >= hud.undoButton.y && pointerY <= hud.undoButton.y + hud.undoButton.height
+  ) {
+    undoMove();
+    return;
+  }
+  if (
+    pointerX >= hud.restartButton.x && pointerX <= hud.restartButton.x + hud.restartButton.width &&
+    pointerY >= hud.restartButton.y && pointerY <= hud.restartButton.y + hud.restartButton.height
+  ) {
+    restartGame();
+    return;
+  }
+
   const { gap, cellSize, left, top } = getGridLayout(bounds.width, bounds.height);
-  const localX = event.clientX - bounds.left - left;
-  const localY = event.clientY - bounds.top - top;
+  const localX = pointerX - left;
+  const localY = pointerY - top;
   const stride = cellSize + gap;
   const col = Math.floor(localX / stride);
   const row = Math.floor(localY / stride);
@@ -579,7 +753,6 @@ function render() {
 
   context.save();
   context.translate(shakeX, shakeY);
-  drawRuleHud(width);
 
   for (const row of grid) {
     for (const tile of row) {
@@ -591,6 +764,8 @@ function render() {
 
   drawPlayer(cellSize, gap, left, top);
   context.restore();
+
+  drawRuleHud(width);
 
   if (invalidFlashTimer > 0) {
     const flashOpacity = (invalidFlashTimer / INVALID_FLASH_DURATION) * 0.32;
