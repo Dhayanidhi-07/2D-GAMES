@@ -366,6 +366,8 @@ let campaignStats = {
   validMoves: 0,
   invalidMoves: 0,
   completedLevels: 0,
+  completedStageNumbers: [],
+  completedStageNumbers: [],
 };
 let tutorialTipVisible = LEVEL_CONFIG.tutorial;
 let hazardRow = 0;
@@ -431,6 +433,7 @@ function captureGameState() {
       validMoves: campaignStats.validMoves,
       invalidMoves: campaignStats.invalidMoves,
       completedLevels: campaignStats.completedLevels,
+      completedStageNumbers: [...campaignStats.completedStageNumbers],
     },
     hazardRow,
     hazardCol,
@@ -460,6 +463,10 @@ function restoreGameState(snapshot) {
     validMoves: snapshot.campaignStats.validMoves,
     invalidMoves: snapshot.campaignStats.invalidMoves,
     completedLevels: snapshot.campaignStats.completedLevels,
+    completedStageNumbers: Array.isArray(snapshot.campaignStats.completedStageNumbers)
+      ? [...snapshot.campaignStats.completedStageNumbers]
+      : [],
+    completedStageNumbers: [...snapshot.campaignStats.completedStageNumbers],
   };
   hazardRow = snapshot.hazardRow;
   hazardCol = snapshot.hazardCol;
@@ -521,6 +528,7 @@ function startLevel(config, resetRunStats) {
       validMoves: 0,
       invalidMoves: 0,
       completedLevels: 0,
+      completedStageNumbers: [],
     };
   }
   tutorialTipVisible = config.tutorial;
@@ -838,7 +846,10 @@ function completeLevel() {
   campaignStats.totalTime += elapsedSeconds;
   campaignStats.validMoves += validMoveCount;
   campaignStats.invalidMoves += invalidMoveCount;
-  campaignStats.completedLevels += 1;
+  if (!campaignStats.completedStageNumbers.includes(level)) {
+    campaignStats.completedStageNumbers.push(level);
+  }
+  campaignStats.completedLevels = campaignStats.completedStageNumbers.length;
 
   const campaignAttempts = campaignStats.validMoves + campaignStats.invalidMoves;
   const campaignAccuracy = campaignAttempts === 0
@@ -1358,6 +1369,16 @@ function getHudLayout(width) {
   const buttonStride = buttonWidth + buttonGap;
   const actionStartX = panelX + panelWidth - 10 -
     (buttonWidth * buttonCount + buttonGap * (buttonCount - 1));
+  const levelPillGap = 3;
+  const levelPillWidth = 21;
+  const levelPillY = panelY + 88;
+  const levelPills = LEVEL_CONFIGS.map((config, index) => ({
+    x: panelX + 10 + index * (levelPillWidth + levelPillGap),
+    y: levelPillY,
+    width: levelPillWidth,
+    height: 14,
+    level: config.number,
+  }));
 
   return {
     panelX,
@@ -1398,6 +1419,7 @@ function getHudLayout(width) {
       width: soundButtonWidth,
       height: buttonHeight,
     },
+    levelPills,
   };
 }
 
@@ -1430,6 +1452,7 @@ function drawRuleHud(width) {
     levelTwoButton,
     restartButton,
     soundButton,
+    levelPills,
   } = getHudLayout(width);
   const columnWidth = contentWidth / 3;
   const activeRule = RULE_CYCLE[activeRuleIndex];
@@ -1526,6 +1549,19 @@ function drawRuleHud(width) {
     audioUnavailable ? "NO AUDIO" : audioMuted ? "SOUND" : "MUTE",
     !audioUnavailable,
   );
+  for (const pill of levelPills) {
+    drawRoundedRect(pill.x, pill.y, pill.width, pill.height, 7);
+    context.fillStyle = pill.level === level ? "#70d6b3" : "#354052";
+    context.fill();
+    context.strokeStyle = pill.level === level ? "#a5ead2" : "#59677e";
+    context.lineWidth = 1;
+    context.stroke();
+    context.fillStyle = pill.level === level ? "#10251f" : "#c2cada";
+    context.font = "700 7px system-ui, sans-serif";
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillText(`L${pill.level}`, pill.x + pill.width / 2, pill.y + pill.height / 2);
+  }
 }
 
 function getTutorialTipLayout(width) {
@@ -1656,7 +1692,7 @@ function drawGameOver(width, height) {
 function getLevelClearLayout(width, height) {
   const panelWidth = Math.min(300, width - 32);
   const isFinalStage = level === LEVEL_CONFIGS[LEVEL_CONFIGS.length - 1].number;
-  const panelHeight = isFinalStage ? 286 : 228;
+  const panelHeight = isFinalStage ? 306 : 228;
   const panel = {
     x: (width - panelWidth) / 2,
     y: (height - panelHeight) / 2,
@@ -1697,7 +1733,12 @@ function drawLevelClearModal(width, height) {
   context.fillStyle = "#70d6b3";
   context.font = "700 18px system-ui, sans-serif";
   const isFinalStage = level === LEVEL_CONFIGS[LEVEL_CONFIGS.length - 1].number;
-  context.fillText(isFinalStage ? "CAMPAIGN COMPLETE" : `LEVEL ${level} CLEAR`, width / 2, panel.y + 29);
+  const campaignComplete = campaignStats.completedLevels === LEVEL_CONFIGS.length;
+  context.fillText(
+    campaignComplete ? "5-LEVEL CAMPAIGN HALL" : isFinalStage ? "GRANDMASTER CLEAR" : `LEVEL ${level} CLEAR`,
+    width / 2,
+    panel.y + 29,
+  );
   context.fillStyle = "#c2cada";
   context.font = "600 10px system-ui, sans-serif";
   context.fillText(`TIME  ${formatTime(completionStats.elapsedSeconds)}`, width / 2, panel.y + 57);
@@ -1733,10 +1774,25 @@ function drawLevelClearModal(width, height) {
     context.fillStyle = "#ffd166";
     context.font = "700 13px system-ui, sans-serif";
     context.fillText(`RANK ${completionStats.campaignRank}`, width / 2, panel.y + 194);
+    const pillWidth = 40;
+    const pillGap = 4;
+    const hallStartX = width / 2 - (pillWidth * LEVEL_CONFIGS.length + pillGap * (LEVEL_CONFIGS.length - 1)) / 2;
+    for (const config of LEVEL_CONFIGS) {
+      const pillIndex = config.number - 1;
+      const pillX = hallStartX + pillIndex * (pillWidth + pillGap);
+      const completed = campaignStats.completedStageNumbers.includes(config.number);
+      drawRoundedRect(pillX, panel.y + 207, pillWidth, 16, 8);
+      context.fillStyle = completed ? "#70d6b3" : "#343d50";
+      context.fill();
+      context.fillStyle = completed ? "#10251f" : "#8994aa";
+      context.font = "700 8px system-ui, sans-serif";
+      context.textAlign = "center";
+      context.fillText(completed ? `L${config.number} ✓` : `L${config.number}`, pillX + pillWidth / 2, panel.y + 215);
+    }
     context.fillStyle = "#c2cada";
     context.font = "600 9px system-ui, sans-serif";
-    context.fillText(`TOTAL TIME  ${formatTime(completionStats.campaignTotalTime)}`, width / 2, panel.y + 214);
-    context.fillText(`OVERALL ACCURACY  ${completionStats.campaignAccuracyPercent}%`, width / 2, panel.y + 231);
+    context.fillText(`TOTAL TIME  ${formatTime(completionStats.campaignTotalTime)}`, width / 2, panel.y + 234);
+    context.fillText(`OVERALL ACCURACY  ${completionStats.campaignAccuracyPercent}%`, width / 2, panel.y + 249);
   }
 
   drawRoundedRect(startButton.x, startButton.y, startButton.width, startButton.height, 9);
@@ -1781,6 +1837,20 @@ function handlePointerDown(event) {
   }
 
   const hud = getHudLayout(bounds.width);
+  for (const pill of hud.levelPills) {
+    if (
+      pointerX >= pill.x && pointerX <= pill.x + pill.width &&
+      pointerY >= pill.y && pointerY <= pill.y + pill.height
+    ) {
+      touchGesture = null;
+      const selectedConfig = LEVEL_CONFIGS.find((config) => config.number === pill.level);
+      if (selectedConfig === undefined) {
+        throw new RangeError(`Level ${pill.level} is not configured.`);
+      }
+      startLevel(selectedConfig, true);
+      return;
+    }
+  }
   if (
     pointerX >= hud.soundButton.x && pointerX <= hud.soundButton.x + hud.soundButton.width &&
     pointerY >= hud.soundButton.y && pointerY <= hud.soundButton.y + hud.soundButton.height
