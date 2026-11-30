@@ -1516,7 +1516,7 @@ function drawRuleHud(width) {
   context.fillText(`SCORE ${score}`, panelX + 10, panelY + 63);
   context.textAlign = "center";
   context.fillStyle = lives === 1 ? "#ff777f" : "#c2cada";
-  context.fillText(`LIVES ${lives}`, panelX + panelWidth / 2, panelY + 63);
+  context.fillText("❤️ ".repeat(lives).trim(), panelX + panelWidth / 2, panelY + 63);
   context.textAlign = "right";
   context.fillStyle = "#c2cada";
   context.fillText(`TIME ${formatElapsedTime()}`, panelX + panelWidth - 10, panelY + 63);
