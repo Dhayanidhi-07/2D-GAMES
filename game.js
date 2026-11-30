@@ -9,6 +9,46 @@ const GameState = Object.freeze({
 const ROWS = 20;
 const COLS = 20;
 
+const Rule = Object.freeze({
+  EVEN: "EVEN",
+  ODD: "ODD",
+  MULTIPLES_OF_3: "MULTIPLES_OF_3",
+  PRIME: "PRIME",
+  GT_5_AND_LT_10: "GT_5_AND_LT_10",
+});
+
+const rulePredicates = Object.freeze({
+  [Rule.EVEN]: (value) => Number.isInteger(value) && value % 2 === 0,
+  [Rule.ODD]: (value) => Number.isInteger(value) && Math.abs(value % 2) === 1,
+  [Rule.MULTIPLES_OF_3]: (value) => Number.isInteger(value) && value % 3 === 0,
+  [Rule.PRIME]: (value) => {
+    if (!Number.isInteger(value) || value < 2) {
+      return false;
+    }
+
+    for (let divisor = 2; divisor * divisor <= value; divisor += 1) {
+      if (value % divisor === 0) {
+        return false;
+      }
+    }
+
+    return true;
+  },
+  [Rule.GT_5_AND_LT_10]: (value) => value > 5 && value < 10,
+});
+
+function evaluateRule(value, rule) {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new TypeError("Rule values must be finite numbers.");
+  }
+
+  if (!Object.prototype.hasOwnProperty.call(rulePredicates, rule)) {
+    throw new RangeError(`Unknown rule: ${rule}`);
+  }
+
+  return rulePredicates[rule](value);
+}
+
 function createGrid(rows, cols) {
   return Array.from({ length: rows }, (_, row) =>
     Array.from({ length: cols }, (_, col) => ({
