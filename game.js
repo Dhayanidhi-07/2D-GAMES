@@ -9,6 +9,7 @@ const GameState = Object.freeze({
 
 const ROWS = 20;
 const COLS = 20;
+const GRID_SEED = 0x2d6a4e;
 
 const Rule = Object.freeze({
   EVEN: "EVEN",
@@ -70,12 +71,87 @@ function evaluateRule(value, rule) {
   return rulePredicates[rule](value);
 }
 
+function createSeededRandom(seed) {
+  let state = seed >>> 0;
+
+  return function nextRandom() {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x100000000;
+  };
+}
+
+function createMonotonePath(rows, cols, random) {
+  if (rows < 1 || cols < 1) {
+    throw new RangeError("A solvable grid must have at least one row and column.");
+  }
+
+  const path = [{ row: 0, col: 0 }];
+  let row = 0;
+  let col = 0;
+
+  while (row < rows - 1 || col < cols - 1) {
+    const canMoveDown = row < rows - 1;
+    const canMoveRight = col < cols - 1;
+
+    if (canMoveDown && (!canMoveRight || random() < 0.5)) {
+      row += 1;
+    } else {
+      col += 1;
+    }
+
+    path.push({ row, col });
+  }
+
+  return path;
+}
+
+function pickValueForRule(rule, random) {
+  const validValues = Array.from({ length: 10 }, (_, value) => value)
+    .filter((value) => evaluateRule(value, rule));
+
+  if (validValues.length === 0) {
+    throw new RangeError(`Rule ${rule} has no valid tile values.`);
+  }
+
+  return validValues[Math.floor(random() * validValues.length)];
+}
+
+function seedSolvableGrid(grid, rules, movesPerRuleShift, seed) {
+  if (rules.length === 0 || movesPerRuleShift < 1) {
+    throw new RangeError("A solvable grid requires rules and a positive shift interval.");
+  }
+
+  const rows = grid.length;
+  const cols = rows > 0 ? grid[0].length : 0;
+  const random = createSeededRandom(seed);
+  const path = createMonotonePath(rows, cols, random);
+  const pathTiles = new Set();
+
+  path.forEach(({ row, col }, pathIndex) => {
+    const moveIndex = Math.max(0, pathIndex - 1);
+    const ruleIndex = Math.floor(moveIndex / movesPerRuleShift) % rules.length;
+    const tile = grid[row][col];
+    tile.value = pickValueForRule(rules[ruleIndex], random);
+    pathTiles.add(`${row},${col}`);
+  });
+
+  for (const row of grid) {
+    for (const tile of row) {
+      if (!pathTiles.has(`${tile.row},${tile.col}`)) {
+        tile.value = Math.floor(random() * 10);
+      }
+    }
+  }
+
+  return path;
+}
+
 function createGrid(rows, cols) {
   return Array.from({ length: rows }, (_, row) =>
     Array.from({ length: cols }, (_, col) => ({
       row,
       col,
-      value: (row * 2 + col) % 10,
+      value: 0,
       isStart: false,
       isGoal: false,
       visited: false,
@@ -87,6 +163,7 @@ const grid = createGrid(ROWS, COLS);
 grid[0][0].isStart = true;
 grid[0][0].visited = true;
 grid[ROWS - 1][COLS - 1].isGoal = true;
+const guaranteedPath = seedSolvableGrid(grid, RULE_CYCLE, MOVES_PER_RULE_SHIFT, GRID_SEED);
 
 let activeRuleIndex = 0;
 let movesSinceRuleShift = 0;
