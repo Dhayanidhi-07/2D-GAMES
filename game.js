@@ -232,6 +232,7 @@ const player = {
 let gameState = GameState.TITLE;
 let previousFrameTime = null;
 let portalAngle = 0;
+let hazardPulseTime = 0;
 let queuedMove = null;
 let invalidFlashTimer = 0;
 let invalidShakeTimer = 0;
@@ -328,6 +329,7 @@ function startLevel(config, resetRunStats) {
   gameState = GameState.TITLE;
   queuedMove = null;
   portalAngle = 0;
+  hazardPulseTime = 0;
   invalidFlashTimer = 0;
   invalidShakeTimer = 0;
   invalidShakeDirection = { x: 0, y: 0 };
@@ -357,6 +359,7 @@ function resizeCanvas() {
 
 function update(dt) {
   portalAngle = (portalAngle + dt * 1.8) % (Math.PI * 2);
+  hazardPulseTime += dt;
   invalidFlashTimer = Math.max(0, invalidFlashTimer - dt);
   invalidShakeTimer = Math.max(0, invalidShakeTimer - dt);
 
@@ -639,6 +642,33 @@ function drawTile(tile, x, y, size) {
   context.fillText(String(tile.value), centerX, centerY);
 }
 
+function drawWarningCell(x, y, size, pulse) {
+  const radius = Math.max(1, size * 0.18);
+  const stripeSpacing = Math.max(4, size * 0.4);
+
+  context.save();
+  drawRoundedRect(x + 0.5, y + 0.5, size - 1, size - 1, radius);
+  context.clip();
+  context.globalAlpha = 0.12 + pulse * 0.12;
+  context.fillStyle = "#ffbf47";
+  context.fillRect(x, y, size, size);
+  context.globalAlpha = 0.4 + pulse * 0.3;
+  context.strokeStyle = "#ffd166";
+  context.lineWidth = Math.max(1, size * 0.06);
+  for (let offset = -size; offset < size; offset += stripeSpacing) {
+    context.beginPath();
+    context.moveTo(x + offset, y + size);
+    context.lineTo(x + offset + size, y);
+    context.stroke();
+  }
+  context.restore();
+
+  drawRoundedRect(x + 0.5, y + 0.5, size - 1, size - 1, radius);
+  context.strokeStyle = `rgba(255, 195, 77, ${0.35 + pulse * 0.55})`;
+  context.lineWidth = Math.max(1, size * 0.07);
+  context.stroke();
+}
+
 function drawHazards(cellSize, gap, left, top) {
   if (level < 2) {
     return;
@@ -649,6 +679,16 @@ function drawHazards(cellSize, gap, left, top) {
   const rowY = top + hazardRow * (cellSize + gap);
   const colX = left + hazardCol * (cellSize + gap);
   const beamThickness = Math.max(2, cellSize * 0.1);
+  const nextRow = (hazardRow + 1) % ROWS;
+  const nextCol = (hazardCol - 1 + COLS) % COLS;
+  const warningPulse = 0.5 + 0.5 * Math.sin(hazardPulseTime * 6);
+
+  for (let col = 0; col < COLS; col += 1) {
+    drawWarningCell(left + col * (cellSize + gap), top + nextRow * (cellSize + gap), cellSize, warningPulse);
+  }
+  for (let row = 0; row < ROWS; row += 1) {
+    drawWarningCell(left + nextCol * (cellSize + gap), top + row * (cellSize + gap), cellSize, warningPulse);
+  }
 
   context.save();
   context.fillStyle = "rgba(255, 55, 85, 0.22)";
@@ -833,7 +873,7 @@ function drawRuleHud(width) {
   context.fillStyle = "#8994aa";
   context.font = "600 7px system-ui, sans-serif";
   context.fillText(
-    level >= 2 ? "Z UNDO / SPACE PASS" : "Z TO UNDO",
+    level >= 2 ? "AMBER NEXT / SPACE PASS" : "Z TO UNDO",
     panelX + 10,
     panelY + 82,
     undoButton.x - panelX - 18,
