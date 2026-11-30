@@ -15,6 +15,7 @@ const Rule = Object.freeze({
   ODD: "ODD",
   MULTIPLES_OF_3: "MULTIPLES_OF_3",
   PRIME: "PRIME",
+  PERFECT_SQUARE: "PERFECT_SQUARE",
   GT_5_AND_LT_10: "GT_5_AND_LT_10",
 });
 
@@ -44,10 +45,9 @@ const LEVEL_CONFIGS = Object.freeze([
     rows: 7,
     cols: 7,
     rules: Object.freeze([
-      Rule.EVEN,
+      Rule.PERFECT_SQUARE,
       Rule.PRIME,
-      Rule.MULTIPLES_OF_3,
-      Rule.GT_5_AND_LT_10,
+      Rule.EVEN,
     ]),
     movesPerRuleShift: 2,
     tutorial: false,
@@ -89,6 +89,7 @@ const RULE_LABELS = Object.freeze({
   [Rule.ODD]: "ODD",
   [Rule.MULTIPLES_OF_3]: "MULTIPLES OF 3",
   [Rule.PRIME]: "PRIME",
+  [Rule.PERFECT_SQUARE]: "PERFECT SQUARE",
   [Rule.GT_5_AND_LT_10]: ">5 AND <10",
 });
 let MOVES_PER_RULE_SHIFT = LEVEL_CONFIG.movesPerRuleShift;
@@ -103,6 +104,13 @@ const rulePredicates = Object.freeze({
   [Rule.EVEN]: (value) => Number.isInteger(value) && value % 2 === 0,
   [Rule.ODD]: (value) => Number.isInteger(value) && Math.abs(value % 2) === 1,
   [Rule.MULTIPLES_OF_3]: (value) => Number.isInteger(value) && value % 3 === 0,
+  [Rule.PERFECT_SQUARE]: (value) => {
+    if (!Number.isInteger(value) || value < 0) {
+      return false;
+    }
+    const root = Math.sqrt(value);
+    return Number.isInteger(root) && [1, 4, 9, 16, 25].includes(value);
+  },
   [Rule.PRIME]: (value) => {
     if (!Number.isInteger(value) || value < 2) {
       return false;
@@ -166,7 +174,7 @@ function createMonotonePath(rows, cols, random) {
 }
 
 function pickValueForRule(rule, random) {
-  const validValues = Array.from({ length: 10 }, (_, value) => value)
+  const validValues = Array.from({ length: 26 }, (_, value) => value)
     .filter((value) => evaluateRule(value, rule));
 
   if (validValues.length === 0) {
@@ -198,7 +206,7 @@ function seedSolvableGrid(grid, rules, movesPerRuleShift, seed) {
   for (const row of grid) {
     for (const tile of row) {
       if (!pathTiles.has(`${tile.row},${tile.col}`)) {
-        tile.value = Math.floor(random() * 10);
+        tile.value = Math.floor(random() * 26);
       }
     }
   }
@@ -206,20 +214,24 @@ function seedSolvableGrid(grid, rules, movesPerRuleShift, seed) {
   return path;
 }
 
-function verifyHazardSolvable(grid, path, rows, cols, rules, movesPerRuleShift) {
+function verifyHazardSolvable(grid, path, rows, cols, rules, movesPerRuleShift, levelNumber) {
   let row = 0;
   let col = 0;
-  let hazardRowPosition = rows - 1;
+  let hazardRowPositions = levelNumber >= 3
+    ? [rows - 1, Math.floor(rows / 2)]
+    : [rows - 1];
   let hazardColPosition = cols - 1;
 
   for (let pathIndex = 1; pathIndex < path.length; pathIndex += 1) {
     const target = path[pathIndex];
     let passes = 0;
     while (
-      target.row === hazardRowPosition ||
+      hazardRowPositions.includes(target.row) ||
       target.col === hazardColPosition
     ) {
-      hazardRowPosition = (hazardRowPosition + 1) % rows;
+      hazardRowPositions = hazardRowPositions.map((hazardRowPosition) => (
+        (hazardRowPosition + 1) % rows
+      ));
       hazardColPosition = (hazardColPosition - 1 + cols) % cols;
       passes += 1;
       if (passes > rows + cols) {
@@ -235,7 +247,9 @@ function verifyHazardSolvable(grid, path, rows, cols, rules, movesPerRuleShift) 
 
     row = target.row;
     col = target.col;
-    hazardRowPosition = (hazardRowPosition + 1) % rows;
+    hazardRowPositions = hazardRowPositions.map((hazardRowPosition) => (
+      (hazardRowPosition + 1) % rows
+    ));
     hazardColPosition = (hazardColPosition - 1 + cols) % cols;
   }
 
@@ -274,12 +288,17 @@ function loadLevel(config) {
   visitedPath = [{ row: 0, col: 0 }];
   hazardRow = ROWS - 1;
   hazardCol = COLS - 1;
+  hazardRows = config.number === 3
+    ? [ROWS - 1, Math.floor(ROWS / 2)]
+    : config.number >= 4
+      ? [ROWS - 1, 0]
+      : [ROWS - 1];
   let generatedSeed = GRID_SEED + config.number;
   guaranteedPath = seedSolvableGrid(grid, RULE_CYCLE, MOVES_PER_RULE_SHIFT, generatedSeed);
 
   if (config.number >= 2) {
     for (let attempt = 0; attempt < 32 &&
-      !verifyHazardSolvable(grid, guaranteedPath, ROWS, COLS, RULE_CYCLE, MOVES_PER_RULE_SHIFT);
+      !verifyHazardSolvable(grid, guaranteedPath, ROWS, COLS, RULE_CYCLE, MOVES_PER_RULE_SHIFT, config.number);
       attempt += 1) {
       generatedSeed = GRID_SEED + config.number + attempt + 1;
       grid = createGrid(ROWS, COLS);
@@ -289,7 +308,7 @@ function loadLevel(config) {
       guaranteedPath = seedSolvableGrid(grid, RULE_CYCLE, MOVES_PER_RULE_SHIFT, generatedSeed);
     }
 
-    if (!verifyHazardSolvable(grid, guaranteedPath, ROWS, COLS, RULE_CYCLE, MOVES_PER_RULE_SHIFT)) {
+    if (!verifyHazardSolvable(grid, guaranteedPath, ROWS, COLS, RULE_CYCLE, MOVES_PER_RULE_SHIFT, config.number)) {
       throw new RangeError(`Unable to generate a hazard-solvable Level ${config.number} board.`);
     }
   }
@@ -313,6 +332,7 @@ let campaignStats = {
 let tutorialTipVisible = LEVEL_CONFIG.tutorial;
 let hazardRow = 0;
 let hazardCol = 0;
+let hazardRows = [];
 const moveHistory = [];
 
 const MOVE_DURATION = 0.16;
@@ -375,6 +395,7 @@ function captureGameState() {
     },
     hazardRow,
     hazardCol,
+    hazardRows: [...hazardRows],
     gameState,
     visitedTiles,
     visitedPath: visitedPath.map((tile) => ({ ...tile })),
@@ -400,6 +421,9 @@ function restoreGameState(snapshot) {
   };
   hazardRow = snapshot.hazardRow;
   hazardCol = snapshot.hazardCol;
+  hazardRows = Array.isArray(snapshot.hazardRows)
+    ? [...snapshot.hazardRows]
+    : [hazardRow];
   gameState = snapshot.gameState;
   queuedMove = null;
   invalidFlashTimer = 0;
@@ -802,10 +826,11 @@ function advanceHazards() {
 
   hazardRow = (hazardRow + 1) % ROWS;
   hazardCol = (hazardCol - 1 + COLS) % COLS;
+  hazardRows = hazardRows.map((row) => (row + 1) % ROWS);
 }
 
 function isHazardCell(row, col) {
-  return level >= 2 && (row === hazardRow || col === hazardCol);
+  return level >= 2 && (hazardRows.includes(row) || row === hazardRow || col === hazardCol);
 }
 
 function passTurn() {
@@ -1147,15 +1172,16 @@ function drawHazards(cellSize, gap, left, top) {
 
   const gridWidth = cellSize * COLS + gap * (COLS - 1);
   const gridHeight = cellSize * ROWS + gap * (ROWS - 1);
-  const rowY = top + hazardRow * (cellSize + gap);
   const colX = left + hazardCol * (cellSize + gap);
   const beamThickness = Math.max(2, cellSize * 0.1);
-  const nextRow = (hazardRow + 1) % ROWS;
   const nextCol = (hazardCol - 1 + COLS) % COLS;
   const warningPulse = 0.5 + 0.5 * Math.sin(hazardPulseTime * 6);
 
-  for (let col = 0; col < COLS; col += 1) {
-    drawWarningCell(left + col * (cellSize + gap), top + nextRow * (cellSize + gap), cellSize, warningPulse);
+  for (const hazardRowPosition of hazardRows) {
+    const nextRow = (hazardRowPosition + 1) % ROWS;
+    for (let col = 0; col < COLS; col += 1) {
+      drawWarningCell(left + col * (cellSize + gap), top + nextRow * (cellSize + gap), cellSize, warningPulse);
+    }
   }
   for (let row = 0; row < ROWS; row += 1) {
     drawWarningCell(left + nextCol * (cellSize + gap), top + row * (cellSize + gap), cellSize, warningPulse);
@@ -1163,10 +1189,16 @@ function drawHazards(cellSize, gap, left, top) {
 
   context.save();
   context.fillStyle = "rgba(255, 55, 85, 0.22)";
-  context.fillRect(left, rowY, gridWidth, cellSize);
+  for (const hazardRowPosition of hazardRows) {
+    const rowY = top + hazardRowPosition * (cellSize + gap);
+    context.fillRect(left, rowY, gridWidth, cellSize);
+  }
   context.fillRect(colX, top, cellSize, gridHeight);
   context.fillStyle = "rgba(255, 75, 100, 0.9)";
-  context.fillRect(left, rowY + (cellSize - beamThickness) / 2, gridWidth, beamThickness);
+  for (const hazardRowPosition of hazardRows) {
+    const rowY = top + hazardRowPosition * (cellSize + gap);
+    context.fillRect(left, rowY + (cellSize - beamThickness) / 2, gridWidth, beamThickness);
+  }
   context.fillRect(colX + (cellSize - beamThickness) / 2, top, beamThickness, gridHeight);
   context.restore();
 }
