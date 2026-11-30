@@ -194,6 +194,8 @@ function loadLevel(config) {
   grid[0][0].isStart = true;
   grid[0][0].visited = true;
   grid[ROWS - 1][COLS - 1].isGoal = true;
+  hazardRow = ROWS - 1;
+  hazardCol = COLS - 1;
   guaranteedPath = seedSolvableGrid(
     grid,
     RULE_CYCLE,
@@ -212,6 +214,8 @@ let validMoveCount = 0;
 let invalidMoveCount = 0;
 let completionStats = null;
 let tutorialTipVisible = LEVEL_CONFIG.tutorial;
+let hazardRow = 0;
+let hazardCol = 0;
 const moveHistory = [];
 
 const MOVE_DURATION = 0.16;
@@ -256,6 +260,8 @@ function captureGameState() {
     validMoveCount,
     invalidMoveCount,
     completionStats,
+    hazardRow,
+    hazardCol,
     gameState,
     visitedTiles,
   };
@@ -272,6 +278,8 @@ function restoreGameState(snapshot) {
   validMoveCount = snapshot.validMoveCount;
   invalidMoveCount = snapshot.invalidMoveCount;
   completionStats = snapshot.completionStats;
+  hazardRow = snapshot.hazardRow;
+  hazardCol = snapshot.hazardCol;
   gameState = snapshot.gameState;
   queuedMove = null;
   invalidFlashTimer = 0;
@@ -373,12 +381,17 @@ function update(dt) {
       }
 
       validMoveCount += 1;
+      advanceHazards();
       if (player.row === ROWS - 1 && player.col === COLS - 1) {
         completeLevel();
       } else if (queuedMove !== null) {
-        const { rowDelta, colDelta } = queuedMove;
+        const nextAction = queuedMove;
         queuedMove = null;
-        requestPlayerMove(rowDelta, colDelta);
+        if (nextAction.type === "pass") {
+          passTurn();
+        } else {
+          requestPlayerMove(nextAction.rowDelta, nextAction.colDelta);
+        }
       }
     }
   }
@@ -423,13 +436,41 @@ function startPlayerMove(row, col) {
   gameState = GameState.PLAYING;
 }
 
+function advanceHazards() {
+  if (level < 2) {
+    return;
+  }
+
+  hazardRow = (hazardRow + 1) % ROWS;
+  hazardCol = (hazardCol - 1 + COLS) % COLS;
+}
+
+function isHazardCell(row, col) {
+  return level >= 2 && (row === hazardRow || col === hazardCol);
+}
+
+function passTurn() {
+  if (level < 2 || gameState === GameState.GAME_OVER || gameState === GameState.LEVEL_CLEAR) {
+    return;
+  }
+
+  if (player.progress < 1) {
+    queuedMove = { type: "pass" };
+    return;
+  }
+
+  moveHistory.push(captureGameState());
+  advanceHazards();
+  gameState = GameState.PLAYING;
+}
+
 function requestPlayerMove(rowDelta, colDelta) {
   if (gameState === GameState.GAME_OVER || gameState === GameState.LEVEL_CLEAR) {
     return;
   }
 
   if (player.progress < 1) {
-    queuedMove = { rowDelta, colDelta };
+    queuedMove = { type: "move", rowDelta, colDelta };
     return;
   }
 
@@ -447,6 +488,11 @@ function requestPlayerMove(rowDelta, colDelta) {
 
   const targetTile = grid[nextRow][nextCol];
   if (!evaluateRule(targetTile.value, RULE_CYCLE[activeRuleIndex])) {
+    triggerInvalidMove(rowDelta, colDelta);
+    return;
+  }
+
+  if (isHazardCell(nextRow, nextCol)) {
     triggerInvalidMove(rowDelta, colDelta);
     return;
   }
@@ -483,6 +529,11 @@ function handleKeyDown(event) {
   if (gameState === GameState.LEVEL_CLEAR && (key === "enter" || key === " ")) {
     event.preventDefault();
     startNextLevel();
+    return;
+  }
+  if (key === " " && level >= 2) {
+    event.preventDefault();
+    passTurn();
     return;
   }
   if (key === "escape" && tutorialTipVisible) {
@@ -588,6 +639,27 @@ function drawTile(tile, x, y, size) {
   context.fillText(String(tile.value), centerX, centerY);
 }
 
+function drawHazards(cellSize, gap, left, top) {
+  if (level < 2) {
+    return;
+  }
+
+  const gridWidth = cellSize * COLS + gap * (COLS - 1);
+  const gridHeight = cellSize * ROWS + gap * (ROWS - 1);
+  const rowY = top + hazardRow * (cellSize + gap);
+  const colX = left + hazardCol * (cellSize + gap);
+  const beamThickness = Math.max(2, cellSize * 0.1);
+
+  context.save();
+  context.fillStyle = "rgba(255, 55, 85, 0.22)";
+  context.fillRect(left, rowY, gridWidth, cellSize);
+  context.fillRect(colX, top, cellSize, gridHeight);
+  context.fillStyle = "rgba(255, 75, 100, 0.9)";
+  context.fillRect(left, rowY + (cellSize - beamThickness) / 2, gridWidth, beamThickness);
+  context.fillRect(colX + (cellSize - beamThickness) / 2, top, beamThickness, gridHeight);
+  context.restore();
+}
+
 function getGridLayout(width, height) {
   const gap = Math.min(4, Math.max(1, Math.floor(Math.min(width, height) * 0.006)));
   const padding = Math.min(24, Math.min(width, height) * 0.04);
@@ -628,6 +700,9 @@ function getHudLayout(width) {
   const buttonWidth = 48;
   const buttonHeight = 17;
   const buttonGap = 6;
+  const buttonCount = level >= 2 ? 3 : 2;
+  const buttonStride = buttonWidth + buttonGap;
+  const actionStartX = panelX + panelWidth - 10 - buttonWidth * buttonCount - buttonGap * (buttonCount - 1);
 
   return {
     panelX,
@@ -639,13 +714,19 @@ function getHudLayout(width) {
     contentX: panelX + 56,
     contentWidth: panelWidth - 72,
     undoButton: {
-      x: panelX + panelWidth - 10 - buttonWidth * 2 - buttonGap,
+      x: actionStartX,
+      y: panelY + 73,
+      width: buttonWidth,
+      height: buttonHeight,
+    },
+    passButton: {
+      x: actionStartX + buttonStride,
       y: panelY + 73,
       width: buttonWidth,
       height: buttonHeight,
     },
     restartButton: {
-      x: panelX + panelWidth - 10 - buttonWidth,
+      x: actionStartX + buttonStride * (buttonCount - 1),
       y: panelY + 73,
       width: buttonWidth,
       height: buttonHeight,
@@ -678,6 +759,7 @@ function drawRuleHud(width) {
     contentX,
     contentWidth,
     undoButton,
+    passButton,
     restartButton,
   } = getHudLayout(width);
   const columnWidth = contentWidth / 3;
@@ -750,8 +832,16 @@ function drawRuleHud(width) {
   context.textAlign = "left";
   context.fillStyle = "#8994aa";
   context.font = "600 7px system-ui, sans-serif";
-  context.fillText("Z TO UNDO", panelX + 10, panelY + 82);
+  context.fillText(
+    level >= 2 ? "Z UNDO / SPACE PASS" : "Z TO UNDO",
+    panelX + 10,
+    panelY + 82,
+    undoButton.x - panelX - 18,
+  );
   drawHudButton(undoButton, "UNDO", moveHistory.length > 0);
+  if (level >= 2) {
+    drawHudButton(passButton, "PASS", true);
+  }
   drawHudButton(restartButton, "RESTART", true);
 }
 
@@ -976,6 +1066,14 @@ function handlePointerDown(event) {
     return;
   }
   if (
+    level >= 2 &&
+    pointerX >= hud.passButton.x && pointerX <= hud.passButton.x + hud.passButton.width &&
+    pointerY >= hud.passButton.y && pointerY <= hud.passButton.y + hud.passButton.height
+  ) {
+    passTurn();
+    return;
+  }
+  if (
     pointerX >= hud.restartButton.x && pointerX <= hud.restartButton.x + hud.restartButton.width &&
     pointerY >= hud.restartButton.y && pointerY <= hud.restartButton.y + hud.restartButton.height
   ) {
@@ -1035,6 +1133,7 @@ function render() {
     }
   }
 
+  drawHazards(cellSize, gap, left, top);
   drawPlayer(cellSize, gap, left, top);
   context.restore();
 
