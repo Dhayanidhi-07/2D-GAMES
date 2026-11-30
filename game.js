@@ -14,9 +14,11 @@ const Rule = Object.freeze({
   EVEN: "EVEN",
   ODD: "ODD",
   MULTIPLES_OF_3: "MULTIPLES_OF_3",
+  MULTIPLES_OF_4: "MULTIPLES_OF_4",
   PRIME: "PRIME",
   PERFECT_SQUARE: "PERFECT_SQUARE",
   GT_5_AND_LT_10: "GT_5_AND_LT_10",
+  GT_10: "GT_10",
 });
 
 const LEVEL_CONFIGS = Object.freeze([
@@ -67,14 +69,13 @@ const LEVEL_CONFIGS = Object.freeze([
   }),
   Object.freeze({
     number: 5,
-    rows: 9,
-    cols: 9,
+    rows: 7,
+    cols: 7,
     rules: Object.freeze([
-      Rule.EVEN,
-      Rule.ODD,
       Rule.PRIME,
-      Rule.MULTIPLES_OF_3,
-      Rule.GT_5_AND_LT_10,
+      Rule.MULTIPLES_OF_4,
+      Rule.ODD,
+      Rule.GT_10,
     ]),
     movesPerRuleShift: 1,
     tutorial: false,
@@ -88,9 +89,11 @@ const RULE_LABELS = Object.freeze({
   [Rule.EVEN]: "EVEN",
   [Rule.ODD]: "ODD",
   [Rule.MULTIPLES_OF_3]: "MULTIPLES OF 3",
+  [Rule.MULTIPLES_OF_4]: "MULTIPLES OF 4",
   [Rule.PRIME]: "PRIME",
   [Rule.PERFECT_SQUARE]: "PERFECT SQUARE",
   [Rule.GT_5_AND_LT_10]: ">5 AND <10",
+  [Rule.GT_10]: ">10",
 });
 let MOVES_PER_RULE_SHIFT = LEVEL_CONFIG.movesPerRuleShift;
 const HUD_HEIGHT = 110;
@@ -104,6 +107,7 @@ const rulePredicates = Object.freeze({
   [Rule.EVEN]: (value) => Number.isInteger(value) && value % 2 === 0,
   [Rule.ODD]: (value) => Number.isInteger(value) && Math.abs(value % 2) === 1,
   [Rule.MULTIPLES_OF_3]: (value) => Number.isInteger(value) && value % 3 === 0,
+  [Rule.MULTIPLES_OF_4]: (value) => Number.isInteger(value) && value % 4 === 0,
   [Rule.PERFECT_SQUARE]: (value) => {
     if (!Number.isInteger(value) || value < 0) {
       return false;
@@ -125,6 +129,7 @@ const rulePredicates = Object.freeze({
     return true;
   },
   [Rule.GT_5_AND_LT_10]: (value) => value > 5 && value < 10,
+  [Rule.GT_10]: (value) => Number.isInteger(value) && value > 10,
 });
 
 function evaluateRule(value, rule) {
@@ -217,22 +222,28 @@ function seedSolvableGrid(grid, rules, movesPerRuleShift, seed) {
 function verifyHazardSolvable(grid, path, rows, cols, rules, movesPerRuleShift, levelNumber) {
   let row = 0;
   let col = 0;
-  let hazardRowPositions = levelNumber >= 3
-    ? [rows - 1, Math.floor(rows / 2)]
-    : [rows - 1];
-  let hazardColPosition = cols - 1;
+  let hazardRowPositions = levelNumber === 5
+    ? [rows - 1, 0]
+    : levelNumber >= 3
+      ? [rows - 1, Math.floor(rows / 2)]
+      : [rows - 1];
+  let hazardColPositions = levelNumber === 5
+    ? [cols - 1, 0]
+    : [cols - 1];
 
   for (let pathIndex = 1; pathIndex < path.length; pathIndex += 1) {
     const target = path[pathIndex];
     let passes = 0;
     while (
       hazardRowPositions.includes(target.row) ||
-      target.col === hazardColPosition
+      hazardColPositions.includes(target.col)
     ) {
       hazardRowPositions = hazardRowPositions.map((hazardRowPosition) => (
         (hazardRowPosition + 1) % rows
       ));
-      hazardColPosition = (hazardColPosition - 1 + cols) % cols;
+      hazardColPositions = hazardColPositions.map((hazardColPosition) => (
+        (hazardColPosition - 1 + cols) % cols
+      ));
       passes += 1;
       if (passes > rows + cols) {
         return false;
@@ -250,7 +261,9 @@ function verifyHazardSolvable(grid, path, rows, cols, rules, movesPerRuleShift, 
     hazardRowPositions = hazardRowPositions.map((hazardRowPosition) => (
       (hazardRowPosition + 1) % rows
     ));
-    hazardColPosition = (hazardColPosition - 1 + cols) % cols;
+    hazardColPositions = hazardColPositions.map((hazardColPosition) => (
+      (hazardColPosition - 1 + cols) % cols
+    ));
   }
 
   return row === rows - 1 && col === cols - 1;
@@ -279,7 +292,7 @@ let keyCollected = false;
 let keyTile = null;
 
 function placeLevelKey(config) {
-  if (config.number !== 4) {
+  if (config.number !== 4 && config.number !== 5) {
     keyCollected = false;
     keyTile = null;
     return;
@@ -308,9 +321,14 @@ function loadLevel(config) {
   hazardCol = COLS - 1;
   hazardRows = config.number === 3
     ? [ROWS - 1, Math.floor(ROWS / 2)]
-    : config.number >= 4
+    : config.number === 5
       ? [ROWS - 1, 0]
-      : [ROWS - 1];
+      : config.number === 4
+        ? [ROWS - 1, 0]
+        : [ROWS - 1];
+  hazardCols = config.number === 5
+    ? [COLS - 1, 0]
+    : [COLS - 1];
   let generatedSeed = GRID_SEED + config.number;
   guaranteedPath = seedSolvableGrid(grid, RULE_CYCLE, MOVES_PER_RULE_SHIFT, generatedSeed);
   placeLevelKey(config);
@@ -353,6 +371,7 @@ let tutorialTipVisible = LEVEL_CONFIG.tutorial;
 let hazardRow = 0;
 let hazardCol = 0;
 let hazardRows = [];
+let hazardCols = [];
 const moveHistory = [];
 
 const MOVE_DURATION = 0.16;
@@ -416,6 +435,7 @@ function captureGameState() {
     hazardRow,
     hazardCol,
     hazardRows: [...hazardRows],
+    hazardCols: [...hazardCols],
     gameState,
     visitedTiles,
     visitedPath: visitedPath.map((tile) => ({ ...tile })),
@@ -446,6 +466,9 @@ function restoreGameState(snapshot) {
   hazardRows = Array.isArray(snapshot.hazardRows)
     ? [...snapshot.hazardRows]
     : [hazardRow];
+  hazardCols = Array.isArray(snapshot.hazardCols)
+    ? [...snapshot.hazardCols]
+    : [hazardCol];
   gameState = snapshot.gameState;
   queuedMove = null;
   invalidFlashTimer = 0;
@@ -745,7 +768,7 @@ function update(dt) {
       const arrivedTile = grid[player.toRow][player.toCol];
       const reachedGoal = player.row === ROWS - 1 && player.col === COLS - 1;
       arrivedTile.visited = true;
-      if (arrivedTile.isKey && level === 4 && !keyCollected) {
+      if (arrivedTile.isKey && (level === 4 || level === 5) && !keyCollected) {
         keyCollected = true;
         arrivedTile.isKey = false;
         spawnParticleBurst(arrivedTile.row, arrivedTile.col, "step");
@@ -860,10 +883,16 @@ function advanceHazards() {
   hazardRow = (hazardRow + 1) % ROWS;
   hazardCol = (hazardCol - 1 + COLS) % COLS;
   hazardRows = hazardRows.map((row) => (row + 1) % ROWS);
+  hazardCols = hazardCols.map((col) => (col - 1 + COLS) % COLS);
 }
 
 function isHazardCell(row, col) {
-  return level >= 2 && (hazardRows.includes(row) || row === hazardRow || col === hazardCol);
+  return level >= 2 && (
+    hazardRows.includes(row) ||
+    row === hazardRow ||
+    hazardCols.includes(col) ||
+    col === hazardCol
+  );
 }
 
 function passTurn() {
@@ -915,7 +944,7 @@ function requestPlayerMove(rowDelta, colDelta) {
   }
 
   const targetTile = grid[nextRow][nextCol];
-  if (targetTile.isGoal && level === 4 && !keyCollected) {
+  if (targetTile.isGoal && (level === 4 || level === 5) && !keyCollected) {
     spawnParticleBurst(nextRow, nextCol, "hit");
     triggerInvalidMove(rowDelta, colDelta);
     return;
@@ -1121,7 +1150,7 @@ function drawTile(tile, x, y, size) {
     context.restore();
   }
 
-  if (tile.isGoal && level === 4 && !keyCollected) {
+  if (tile.isGoal && (level === 4 || level === 5) && !keyCollected) {
     context.save();
     context.fillStyle = "#ff777f";
     context.font = `700 ${Math.max(7, size * 0.23)}px system-ui, sans-serif`;
@@ -1242,9 +1271,7 @@ function drawHazards(cellSize, gap, left, top) {
 
   const gridWidth = cellSize * COLS + gap * (COLS - 1);
   const gridHeight = cellSize * ROWS + gap * (ROWS - 1);
-  const colX = left + hazardCol * (cellSize + gap);
   const beamThickness = Math.max(2, cellSize * 0.1);
-  const nextCol = (hazardCol - 1 + COLS) % COLS;
   const warningPulse = 0.5 + 0.5 * Math.sin(hazardPulseTime * 6);
 
   for (const hazardRowPosition of hazardRows) {
@@ -1253,8 +1280,11 @@ function drawHazards(cellSize, gap, left, top) {
       drawWarningCell(left + col * (cellSize + gap), top + nextRow * (cellSize + gap), cellSize, warningPulse);
     }
   }
-  for (let row = 0; row < ROWS; row += 1) {
-    drawWarningCell(left + nextCol * (cellSize + gap), top + row * (cellSize + gap), cellSize, warningPulse);
+  for (const hazardColPosition of hazardCols) {
+    const nextCol = (hazardColPosition - 1 + COLS) % COLS;
+    for (let row = 0; row < ROWS; row += 1) {
+      drawWarningCell(left + nextCol * (cellSize + gap), top + row * (cellSize + gap), cellSize, warningPulse);
+    }
   }
 
   context.save();
@@ -1263,13 +1293,19 @@ function drawHazards(cellSize, gap, left, top) {
     const rowY = top + hazardRowPosition * (cellSize + gap);
     context.fillRect(left, rowY, gridWidth, cellSize);
   }
-  context.fillRect(colX, top, cellSize, gridHeight);
+  for (const hazardColPosition of hazardCols) {
+    const colX = left + hazardColPosition * (cellSize + gap);
+    context.fillRect(colX, top, cellSize, gridHeight);
+  }
   context.fillStyle = "rgba(255, 75, 100, 0.9)";
   for (const hazardRowPosition of hazardRows) {
     const rowY = top + hazardRowPosition * (cellSize + gap);
     context.fillRect(left, rowY + (cellSize - beamThickness) / 2, gridWidth, beamThickness);
   }
-  context.fillRect(colX + (cellSize - beamThickness) / 2, top, beamThickness, gridHeight);
+  for (const hazardColPosition of hazardCols) {
+    const colX = left + hazardColPosition * (cellSize + gap);
+    context.fillRect(colX + (cellSize - beamThickness) / 2, top, beamThickness, gridHeight);
+  }
   context.restore();
 }
 
@@ -1468,7 +1504,7 @@ function drawRuleHud(width) {
   const hintWidth = Math.max(0, undoButton.x - panelX - 18);
   if (hintWidth > 0) {
     context.fillText(
-      level === 4
+      level === 4 || level === 5
         ? (keyCollected ? "KEY COLLECTED" : "COLLECT KEY")
         : level >= 2
           ? "AMBER NEXT"
