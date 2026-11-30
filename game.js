@@ -181,6 +181,9 @@ function createGrid(rows, cols) {
 
 let grid;
 let guaranteedPath;
+let visitedPath = [];
+let particles = [];
+const MAX_PARTICLES = 220;
 
 function loadLevel(config) {
   LEVEL_CONFIG = config;
@@ -192,6 +195,7 @@ function loadLevel(config) {
   grid[0][0].isStart = true;
   grid[0][0].visited = true;
   grid[ROWS - 1][COLS - 1].isGoal = true;
+  visitedPath = [{ row: 0, col: 0 }];
   hazardRow = ROWS - 1;
   hazardCol = COLS - 1;
   guaranteedPath = seedSolvableGrid(
@@ -263,6 +267,7 @@ function captureGameState() {
     hazardCol,
     gameState,
     visitedTiles,
+    visitedPath: visitedPath.map((tile) => ({ ...tile })),
   };
 }
 
@@ -286,6 +291,8 @@ function restoreGameState(snapshot) {
   invalidShakeDirection = { x: 0, y: 0 };
 
   const visitedTiles = new Set(snapshot.visitedTiles);
+  visitedPath = snapshot.visitedPath.map((tile) => ({ ...tile }));
+  particles = [];
   for (const row of grid) {
     for (const tile of row) {
       tile.visited = visitedTiles.has(tile.row * COLS + tile.col);
@@ -328,6 +335,7 @@ function startLevel(config, resetRunStats) {
   queuedMove = null;
   portalAngle = 0;
   hazardPulseTime = 0;
+  particles = [];
   invalidFlashTimer = 0;
   invalidShakeTimer = 0;
   invalidShakeDirection = { x: 0, y: 0 };
@@ -355,9 +363,50 @@ function resizeCanvas() {
   context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
 }
 
+function spawnParticleBurst(row, col, kind) {
+  const isHit = kind === "hit";
+  const colors = isHit
+    ? ["#ff4057", "#ff6878", "#ffc2c8"]
+    : ["#70d6b3", "#ffd166", "#f4fff9"];
+  const count = isHit ? 22 : 14;
+  const baseSpeed = isHit ? 3.8 : 2.8;
+
+  for (let index = 0; index < count; index += 1) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = baseSpeed * (0.55 + Math.random() * 0.7);
+    const lifetime = 0.35 + Math.random() * 0.2;
+    particles.push({
+      x: col + 0.5,
+      y: row + 0.5,
+      velocityX: Math.cos(angle) * speed,
+      velocityY: Math.sin(angle) * speed,
+      gravity: isHit ? 1.8 : 1.2,
+      life: lifetime,
+      lifetime,
+      radius: 0.045 + Math.random() * 0.025,
+      color: colors[Math.floor(Math.random() * colors.length)],
+    });
+  }
+
+  if (particles.length > MAX_PARTICLES) {
+    particles.splice(0, particles.length - MAX_PARTICLES);
+  }
+}
+
+function updateParticles(dt) {
+  particles = particles.filter((particle) => {
+    particle.life -= dt;
+    particle.x += particle.velocityX * dt;
+    particle.y += particle.velocityY * dt;
+    particle.velocityY += particle.gravity * dt;
+    return particle.life > 0;
+  });
+}
+
 function update(dt) {
   portalAngle = (portalAngle + dt * 1.8) % (Math.PI * 2);
   hazardPulseTime += dt;
+  updateParticles(dt);
   invalidFlashTimer = Math.max(0, invalidFlashTimer - dt);
   invalidShakeTimer = Math.max(0, invalidShakeTimer - dt);
 
@@ -373,7 +422,9 @@ function update(dt) {
     player.progress = Math.min(1, player.progress + dt / MOVE_DURATION);
 
     if (player.progress === 1) {
-      grid[player.toRow][player.toCol].visited = true;
+      const arrivedTile = grid[player.toRow][player.toCol];
+      arrivedTile.visited = true;
+      visitedPath.push({ row: arrivedTile.row, col: arrivedTile.col });
       score += 1;
       movesSinceRuleShift += 1;
       if (movesSinceRuleShift === MOVES_PER_RULE_SHIFT) {
@@ -427,6 +478,7 @@ function completeLevel() {
 
 function startPlayerMove(row, col) {
   moveHistory.push(captureGameState());
+  spawnParticleBurst(row, col, "step");
   player.fromRow = player.row;
   player.fromCol = player.col;
   player.toRow = row;
@@ -488,12 +540,11 @@ function requestPlayerMove(rowDelta, colDelta) {
   }
 
   const targetTile = grid[nextRow][nextCol];
-  if (!evaluateRule(targetTile.value, RULE_CYCLE[activeRuleIndex])) {
-    triggerInvalidMove(rowDelta, colDelta);
-    return;
-  }
-
-  if (isHazardCell(nextRow, nextCol)) {
+  if (
+    !evaluateRule(targetTile.value, RULE_CYCLE[activeRuleIndex]) ||
+    isHazardCell(nextRow, nextCol)
+  ) {
+    spawnParticleBurst(nextRow, nextCol, "hit");
     triggerInvalidMove(rowDelta, colDelta);
     return;
   }
@@ -583,6 +634,44 @@ function drawRoundedRect(x, y, width, height, radius) {
   context.closePath();
 }
 
+function drawGoalPortal(centerX, centerY, size) {
+  const pulse = 0.5 + 0.5 * Math.sin(portalAngle * 2);
+
+  context.save();
+  context.translate(centerX, centerY);
+
+  const glow = context.createRadialGradient(0, 0, size * 0.03, 0, 0, size * 0.38);
+  glow.addColorStop(0, `rgba(236, 212, 255, ${0.22 + pulse * 0.16})`);
+  glow.addColorStop(1, "rgba(185, 135, 255, 0)");
+  context.fillStyle = glow;
+  context.beginPath();
+  context.arc(0, 0, size * 0.38, 0, Math.PI * 2);
+  context.fill();
+
+  for (let ring = 0; ring < 3; ring += 1) {
+    const direction = ring === 1 ? -0.75 : 1;
+    const radius = size * (0.16 + ring * 0.075);
+    context.save();
+    context.rotate(portalAngle * direction + ring * 2.1);
+    context.beginPath();
+    context.arc(0, 0, radius, 0.25, Math.PI * 1.72);
+    context.strokeStyle = ring === 1 ? "#cda4ff" : "#f0d8ff";
+    context.lineWidth = Math.max(1, size * (0.065 - ring * 0.01));
+    context.lineCap = "round";
+    context.shadowColor = "#c893ff";
+    context.shadowBlur = size * 0.12;
+    context.stroke();
+
+    context.beginPath();
+    context.arc(radius, 0, size * 0.027, 0, Math.PI * 2);
+    context.fillStyle = "#fff0ff";
+    context.fill();
+    context.restore();
+  }
+
+  context.restore();
+}
+
 function drawTile(tile, x, y, size) {
   const centerX = x + size / 2;
   const centerY = y + size / 2;
@@ -620,17 +709,7 @@ function drawTile(tile, x, y, size) {
   }
 
   if (tile.isGoal) {
-    context.save();
-    context.translate(centerX, centerY);
-    context.rotate(portalAngle);
-    context.beginPath();
-    context.arc(0, 0, size * 0.31, 0.15, Math.PI * 0.85);
-    context.arc(0, 0, size * 0.31, Math.PI + 0.15, Math.PI * 1.85);
-    context.strokeStyle = "#e5c4ff";
-    context.lineWidth = Math.max(1, size * 0.09);
-    context.lineCap = "round";
-    context.stroke();
-    context.restore();
+    drawGoalPortal(centerX, centerY, size);
   }
 
   context.fillStyle = tile.isStart || tile.isGoal ? "#ffffff" : "#c2cada";
@@ -638,6 +717,80 @@ function drawTile(tile, x, y, size) {
   context.textAlign = "center";
   context.textBaseline = "middle";
   context.fillText(String(tile.value), centerX, centerY);
+}
+
+function drawBreadcrumbTrail(cellSize, gap, left, top) {
+  if (visitedPath.length < 2) {
+    return;
+  }
+
+  const stride = cellSize + gap;
+  context.save();
+  context.globalCompositeOperation = "lighter";
+  context.strokeStyle = "rgba(95, 255, 197, 0.8)";
+  context.lineWidth = Math.max(1.5, cellSize * 0.06);
+  context.lineCap = "round";
+  context.shadowColor = "#56ffc1";
+  context.shadowBlur = Math.min(12, cellSize * 0.3);
+
+  for (let index = 1; index < visitedPath.length; index += 1) {
+    const previous = visitedPath[index - 1];
+    const current = visitedPath[index];
+    const rowDirection = current.row - previous.row;
+    const colDirection = current.col - previous.col;
+    const previousX = left + previous.col * stride + cellSize / 2;
+    const previousY = top + previous.row * stride + cellSize / 2;
+    const currentX = left + current.col * stride + cellSize / 2;
+    const currentY = top + current.row * stride + cellSize / 2;
+
+    context.beginPath();
+    context.moveTo(
+      previousX + colDirection * cellSize * 0.42,
+      previousY + rowDirection * cellSize * 0.42,
+    );
+    context.lineTo(
+      currentX - colDirection * cellSize * 0.42,
+      currentY - rowDirection * cellSize * 0.42,
+    );
+    context.stroke();
+  }
+
+  context.restore();
+}
+
+function drawParticles(cellSize, gap, left, top) {
+  if (particles.length === 0) {
+    return;
+  }
+
+  const stride = cellSize + gap;
+  context.save();
+  context.globalCompositeOperation = "lighter";
+
+  for (const particle of particles) {
+    const alpha = particle.life / particle.lifetime;
+    const x = left + (particle.x - 0.5) * stride + cellSize / 2;
+    const y = top + (particle.y - 0.5) * stride + cellSize / 2;
+    const tailX = x - particle.velocityX * cellSize * 0.035;
+    const tailY = y - particle.velocityY * cellSize * 0.035;
+    const radius = Math.max(1, particle.radius * cellSize);
+
+    context.globalAlpha = alpha;
+    context.strokeStyle = particle.color;
+    context.fillStyle = particle.color;
+    context.lineWidth = Math.max(1, radius * 0.7);
+    context.shadowColor = particle.color;
+    context.shadowBlur = radius * 3;
+    context.beginPath();
+    context.moveTo(tailX, tailY);
+    context.lineTo(x, y);
+    context.stroke();
+    context.beginPath();
+    context.arc(x, y, radius, 0, Math.PI * 2);
+    context.fill();
+  }
+
+  context.restore();
 }
 
 function drawWarningCell(x, y, size, pulse) {
@@ -1192,8 +1345,10 @@ function render() {
     }
   }
 
+  drawBreadcrumbTrail(cellSize, gap, left, top);
   drawHazards(cellSize, gap, left, top);
   drawPlayer(cellSize, gap, left, top);
+  drawParticles(cellSize, gap, left, top);
   context.restore();
 
   drawRuleHud(width);
