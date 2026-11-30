@@ -235,6 +235,11 @@ let gameState = GameState.TITLE;
 let previousFrameTime = null;
 let portalAngle = 0;
 let hazardPulseTime = 0;
+let audioContext = null;
+let masterGain = null;
+let audioResumePromise = null;
+let audioMuted = false;
+let audioUnavailable = false;
 let queuedMove = null;
 let invalidFlashTimer = 0;
 let invalidShakeTimer = 0;
@@ -303,6 +308,7 @@ function restoreGameState(snapshot) {
 function undoMove() {
   const previousState = moveHistory.pop();
   if (previousState) {
+    playUndoSound();
     restoreGameState(previousState);
   }
 }
@@ -361,6 +367,145 @@ function resizeCanvas() {
   canvas.width = Math.round(width * pixelRatio);
   canvas.height = Math.round(height * pixelRatio);
   context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+}
+
+function getAudioContext() {
+  if (audioMuted || audioUnavailable) {
+    return Promise.resolve(null);
+  }
+
+  if (audioContext === null) {
+    const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextConstructor) {
+      audioUnavailable = true;
+      console.warn("Web Audio API is unavailable; sound effects are disabled.");
+      return Promise.resolve(null);
+    }
+
+    audioContext = new AudioContextConstructor();
+    masterGain = audioContext.createGain();
+    masterGain.gain.value = 0.42;
+    masterGain.connect(audioContext.destination);
+  }
+
+  if (audioContext.state === "running") {
+    return Promise.resolve(audioContext);
+  }
+
+  if (audioResumePromise === null) {
+    audioResumePromise = audioContext.resume()
+      .then(() => audioContext)
+      .catch((error) => {
+        audioUnavailable = true;
+        console.error("Unable to resume Web Audio; sound effects are disabled.", error);
+        return null;
+      })
+      .finally(() => {
+        audioResumePromise = null;
+      });
+  }
+
+  return audioResumePromise;
+}
+
+function withAudioContext(callback) {
+  getAudioContext().then((audio) => {
+    if (audio !== null && !audioMuted && !audioUnavailable) {
+      callback(audio);
+    }
+  });
+}
+
+function unlockAudio() {
+  withAudioContext(() => {});
+}
+
+function scheduleTone(audio, note, startTime) {
+  const oscillator = audio.createOscillator();
+  const envelope = audio.createGain();
+  const duration = note.duration;
+  const endTime = startTime + duration;
+
+  oscillator.type = note.waveform || "sine";
+  oscillator.frequency.setValueAtTime(note.frequency, startTime);
+  if (note.endFrequency) {
+    oscillator.frequency.exponentialRampToValueAtTime(note.endFrequency, endTime);
+  }
+
+  envelope.gain.setValueAtTime(0.0001, startTime);
+  envelope.gain.exponentialRampToValueAtTime(note.volume, startTime + Math.min(0.012, duration * 0.3));
+  envelope.gain.exponentialRampToValueAtTime(0.0001, endTime);
+  oscillator.connect(envelope);
+  envelope.connect(masterGain);
+  oscillator.onended = () => {
+    oscillator.disconnect();
+    envelope.disconnect();
+  };
+  oscillator.start(startTime);
+  oscillator.stop(endTime + 0.01);
+}
+
+function playNotes(notes) {
+  withAudioContext((audio) => {
+    const startTime = audio.currentTime + 0.01;
+    for (const note of notes) {
+      scheduleTone(audio, note, startTime + (note.delay || 0));
+    }
+  });
+}
+
+function playStepSound() {
+  playNotes([
+    { frequency: 880, endFrequency: 1046, duration: 0.075, volume: 0.14 },
+    { frequency: 1320, duration: 0.055, delay: 0.025, volume: 0.07 },
+  ]);
+}
+
+function playRuleShiftSound() {
+  const frequencies = [523.25, 659.25, 783.99, 1046.5];
+  playNotes(frequencies.map((frequency, index) => ({
+    frequency,
+    duration: 0.12,
+    delay: index * 0.075,
+    volume: 0.09,
+  })));
+}
+
+function playDamageSound() {
+  playNotes([
+    { frequency: 150, endFrequency: 72, duration: 0.24, waveform: "sawtooth", volume: 0.2 },
+    { frequency: 93, endFrequency: 58, duration: 0.2, delay: 0.025, waveform: "triangle", volume: 0.13 },
+  ]);
+}
+
+function playUndoSound() {
+  playNotes([
+    { frequency: 720, endFrequency: 190, duration: 0.2, waveform: "triangle", volume: 0.12 },
+  ]);
+}
+
+function playVictorySound() {
+  const frequencies = [523.25, 659.25, 783.99, 1046.5];
+  playNotes(frequencies.map((frequency, index) => ({
+    frequency,
+    duration: index === frequencies.length - 1 ? 0.34 : 0.2,
+    delay: index * 0.14,
+    volume: 0.15,
+  })));
+}
+
+function toggleAudioMute() {
+  if (audioUnavailable) {
+    return;
+  }
+
+  audioMuted = !audioMuted;
+  if (masterGain !== null && audioContext !== null) {
+    masterGain.gain.setTargetAtTime(audioMuted ? 0 : 0.42, audioContext.currentTime, 0.015);
+  }
+  if (!audioMuted) {
+    unlockAudio();
+  }
 }
 
 function spawnParticleBurst(row, col, kind) {
@@ -423,6 +568,7 @@ function update(dt) {
 
     if (player.progress === 1) {
       const arrivedTile = grid[player.toRow][player.toCol];
+      const reachedGoal = player.row === ROWS - 1 && player.col === COLS - 1;
       arrivedTile.visited = true;
       visitedPath.push({ row: arrivedTile.row, col: arrivedTile.col });
       score += 1;
@@ -430,11 +576,14 @@ function update(dt) {
       if (movesSinceRuleShift === MOVES_PER_RULE_SHIFT) {
         movesSinceRuleShift = 0;
         activeRuleIndex = (activeRuleIndex + 1) % RULE_CYCLE.length;
+        if (!reachedGoal) {
+          playRuleShiftSound();
+        }
       }
 
       validMoveCount += 1;
       advanceHazards();
-      if (player.row === ROWS - 1 && player.col === COLS - 1) {
+      if (reachedGoal) {
         completeLevel();
       } else if (queuedMove !== null) {
         const nextAction = queuedMove;
@@ -457,6 +606,7 @@ function update(dt) {
 }
 
 function completeLevel() {
+  playVictorySound();
   const totalAttempts = validMoveCount + invalidMoveCount;
   const accuracy = totalAttempts === 0 ? 1 : validMoveCount / totalAttempts;
   const timeBonus = Math.max(0, Math.round(1000 - elapsedSeconds * 10));
@@ -478,6 +628,7 @@ function completeLevel() {
 
 function startPlayerMove(row, col) {
   moveHistory.push(captureGameState());
+  playStepSound();
   spawnParticleBurst(row, col, "step");
   player.fromRow = player.row;
   player.fromCol = player.col;
@@ -557,6 +708,7 @@ function triggerInvalidMove(rowDelta, colDelta) {
     return;
   }
 
+  playDamageSound();
   moveHistory.push(captureGameState());
   lives = Math.max(0, lives - 1);
   invalidMoveCount += 1;
@@ -578,6 +730,7 @@ function triggerInvalidMove(rowDelta, colDelta) {
 
 function handleKeyDown(event) {
   const key = event.key.toLowerCase();
+  unlockAudio();
   if (gameState === GameState.LEVEL_CLEAR && (key === "enter" || key === " ")) {
     event.preventDefault();
     startNextLevel();
@@ -888,12 +1041,18 @@ function getHudLayout(width) {
   const panelY = 7;
   const panelWidth = width - inset * 2;
   const panelHeight = 98;
-  const buttonWidth = 48;
   const buttonHeight = 17;
-  const buttonGap = 6;
-  const buttonCount = 3;
+  const buttonCount = 4;
+  const buttonGap = 4;
+  const availableActionWidth = Math.max(0, panelWidth - 20);
+  const buttonWidth = Math.max(
+    0,
+    Math.min(44, (availableActionWidth - buttonGap * (buttonCount - 1)) / buttonCount),
+  );
+  const soundButtonWidth = buttonWidth;
   const buttonStride = buttonWidth + buttonGap;
-  const actionStartX = panelX + panelWidth - 10 - buttonWidth * buttonCount - buttonGap * (buttonCount - 1);
+  const actionStartX = panelX + panelWidth - 10 -
+    (buttonWidth * buttonCount + buttonGap * (buttonCount - 1));
 
   return {
     panelX,
@@ -923,9 +1082,15 @@ function getHudLayout(width) {
       height: buttonHeight,
     },
     restartButton: {
-      x: actionStartX + buttonStride * (buttonCount - 1),
+      x: actionStartX + buttonStride * 2,
       y: panelY + 73,
       width: buttonWidth,
+      height: buttonHeight,
+    },
+    soundButton: {
+      x: actionStartX + buttonStride * 3,
+      y: panelY + 73,
+      width: soundButtonWidth,
       height: buttonHeight,
     },
   };
@@ -939,7 +1104,7 @@ function drawHudButton(button, label, enabled) {
   context.lineWidth = 1;
   context.stroke();
   context.fillStyle = enabled ? "#e7edf8" : "#778195";
-  context.font = "700 7px system-ui, sans-serif";
+  context.font = `700 ${Math.min(7, Math.max(4, button.width * 0.16))}px system-ui, sans-serif`;
   context.textAlign = "center";
   context.textBaseline = "middle";
   context.fillText(label, button.x + button.width / 2, button.y + button.height / 2);
@@ -959,6 +1124,7 @@ function drawRuleHud(width) {
     passButton,
     levelTwoButton,
     restartButton,
+    soundButton,
   } = getHudLayout(width);
   const columnWidth = contentWidth / 3;
   const activeRule = RULE_CYCLE[activeRuleIndex];
@@ -1030,12 +1196,15 @@ function drawRuleHud(width) {
   context.textAlign = "left";
   context.fillStyle = "#8994aa";
   context.font = "600 7px system-ui, sans-serif";
-  context.fillText(
-    level >= 2 ? "AMBER NEXT / SPACE PASS" : "Z TO UNDO",
-    panelX + 10,
-    panelY + 82,
-    undoButton.x - panelX - 18,
-  );
+  const hintWidth = Math.max(0, undoButton.x - panelX - 18);
+  if (hintWidth > 0) {
+    context.fillText(
+      level >= 2 ? "AMBER NEXT" : "Z TO UNDO",
+      panelX + 10,
+      panelY + 82,
+      hintWidth,
+    );
+  }
   drawHudButton(undoButton, "UNDO", moveHistory.length > 0);
   if (level >= 2) {
     drawHudButton(passButton, "PASS", true);
@@ -1043,6 +1212,11 @@ function drawRuleHud(width) {
     drawHudButton(levelTwoButton, "LEVEL 2", true);
   }
   drawHudButton(restartButton, "RESTART", true);
+  drawHudButton(
+    soundButton,
+    audioUnavailable ? "NO AUDIO" : audioMuted ? "SOUND" : "MUTE",
+    !audioUnavailable,
+  );
 }
 
 function getTutorialTipLayout(width) {
@@ -1243,6 +1417,7 @@ function handlePointerDown(event) {
     return;
   }
 
+  unlockAudio();
   const bounds = canvas.getBoundingClientRect();
   const pointerX = event.clientX - bounds.left;
   const pointerY = event.clientY - bounds.top;
@@ -1258,6 +1433,13 @@ function handlePointerDown(event) {
   }
 
   const hud = getHudLayout(bounds.width);
+  if (
+    pointerX >= hud.soundButton.x && pointerX <= hud.soundButton.x + hud.soundButton.width &&
+    pointerY >= hud.soundButton.y && pointerY <= hud.soundButton.y + hud.soundButton.height
+  ) {
+    toggleAudioMute();
+    return;
+  }
   if (
     pointerX >= hud.undoButton.x && pointerX <= hud.undoButton.x + hud.undoButton.width &&
     pointerY >= hud.undoButton.y && pointerY <= hud.undoButton.y + hud.undoButton.height
