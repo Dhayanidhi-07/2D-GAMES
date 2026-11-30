@@ -166,6 +166,42 @@ function seedSolvableGrid(grid, rules, movesPerRuleShift, seed) {
   return path;
 }
 
+function verifyHazardSolvable(grid, path, rows, cols, rules, movesPerRuleShift) {
+  let row = 0;
+  let col = 0;
+  let hazardRowPosition = rows - 1;
+  let hazardColPosition = cols - 1;
+
+  for (let pathIndex = 1; pathIndex < path.length; pathIndex += 1) {
+    const target = path[pathIndex];
+    let passes = 0;
+    while (
+      target.row === hazardRowPosition ||
+      target.col === hazardColPosition
+    ) {
+      hazardRowPosition = (hazardRowPosition + 1) % rows;
+      hazardColPosition = (hazardColPosition - 1 + cols) % cols;
+      passes += 1;
+      if (passes > rows + cols) {
+        return false;
+      }
+    }
+
+    const moveIndex = pathIndex - 1;
+    const ruleIndex = Math.floor(moveIndex / movesPerRuleShift) % rules.length;
+    if (!evaluateRule(grid[target.row][target.col].value, rules[ruleIndex])) {
+      return false;
+    }
+
+    row = target.row;
+    col = target.col;
+    hazardRowPosition = (hazardRowPosition + 1) % rows;
+    hazardColPosition = (hazardColPosition - 1 + cols) % cols;
+  }
+
+  return row === rows - 1 && col === cols - 1;
+}
+
 function createGrid(rows, cols) {
   return Array.from({ length: rows }, (_, row) =>
     Array.from({ length: cols }, (_, col) => ({
@@ -198,12 +234,25 @@ function loadLevel(config) {
   visitedPath = [{ row: 0, col: 0 }];
   hazardRow = ROWS - 1;
   hazardCol = COLS - 1;
-  guaranteedPath = seedSolvableGrid(
-    grid,
-    RULE_CYCLE,
-    MOVES_PER_RULE_SHIFT,
-    GRID_SEED + config.number,
-  );
+  let generatedSeed = GRID_SEED + config.number;
+  guaranteedPath = seedSolvableGrid(grid, RULE_CYCLE, MOVES_PER_RULE_SHIFT, generatedSeed);
+
+  if (config.number >= 2) {
+    for (let attempt = 0; attempt < 32 &&
+      !verifyHazardSolvable(grid, guaranteedPath, ROWS, COLS, RULE_CYCLE, MOVES_PER_RULE_SHIFT);
+      attempt += 1) {
+      generatedSeed = GRID_SEED + config.number + attempt + 1;
+      grid = createGrid(ROWS, COLS);
+      grid[0][0].isStart = true;
+      grid[0][0].visited = true;
+      grid[ROWS - 1][COLS - 1].isGoal = true;
+      guaranteedPath = seedSolvableGrid(grid, RULE_CYCLE, MOVES_PER_RULE_SHIFT, generatedSeed);
+    }
+
+    if (!verifyHazardSolvable(grid, guaranteedPath, ROWS, COLS, RULE_CYCLE, MOVES_PER_RULE_SHIFT)) {
+      throw new RangeError("Unable to generate a hazard-solvable Level 2 board.");
+    }
+  }
 }
 
 let activeRuleIndex = 0;
@@ -250,6 +299,10 @@ let queuedMove = null;
 let invalidFlashTimer = 0;
 let invalidShakeTimer = 0;
 let invalidShakeDirection = { x: 0, y: 0 };
+let inputCooldownUntil = 0;
+let touchGesture = null;
+const INPUT_COOLDOWN_MS = 170;
+const SWIPE_THRESHOLD_PX = 24;
 
 loadLevel(LEVEL_CONFIG);
 
@@ -312,6 +365,7 @@ function restoreGameState(snapshot) {
   invalidFlashTimer = 0;
   invalidShakeTimer = 0;
   invalidShakeDirection = { x: 0, y: 0 };
+  inputCooldownUntil = 0;
 
   const visitedTiles = new Set(snapshot.visitedTiles);
   visitedPath = snapshot.visitedPath.map((tile) => ({ ...tile }));
@@ -326,6 +380,7 @@ function restoreGameState(snapshot) {
 function undoMove() {
   const previousState = moveHistory.pop();
   if (previousState) {
+    inputCooldownUntil = (typeof performance === "undefined" ? Date.now() : performance.now()) + 140;
     playUndoSound();
     restoreGameState(previousState);
   }
@@ -365,6 +420,8 @@ function startLevel(config, resetRunStats) {
   });
   gameState = GameState.TITLE;
   queuedMove = null;
+  touchGesture = null;
+  inputCooldownUntil = 0;
   portalAngle = 0;
   hazardPulseTime = 0;
   particles = [];
@@ -685,6 +742,7 @@ function completeLevel() {
 
 function startPlayerMove(row, col) {
   moveHistory.push(captureGameState());
+  inputCooldownUntil = (typeof performance === "undefined" ? Date.now() : performance.now()) + INPUT_COOLDOWN_MS;
   playStepSound();
   spawnParticleBurst(row, col, "step");
   player.fromRow = player.row;
@@ -715,18 +773,29 @@ function passTurn() {
     return;
   }
 
+  const now = typeof performance === "undefined" ? Date.now() : performance.now();
+  if (now < inputCooldownUntil) {
+    return;
+  }
+
   if (player.progress < 1) {
     queuedMove = { type: "pass" };
     return;
   }
 
   moveHistory.push(captureGameState());
+  inputCooldownUntil = now + 110;
   advanceHazards();
   gameState = GameState.PLAYING;
 }
 
 function requestPlayerMove(rowDelta, colDelta) {
   if (gameState === GameState.GAME_OVER || gameState === GameState.LEVEL_CLEAR) {
+    return;
+  }
+
+  const now = typeof performance === "undefined" ? Date.now() : performance.now();
+  if (now < inputCooldownUntil) {
     return;
   }
 
@@ -765,6 +834,7 @@ function triggerInvalidMove(rowDelta, colDelta) {
     return;
   }
 
+  inputCooldownUntil = (typeof performance === "undefined" ? Date.now() : performance.now()) + INPUT_COOLDOWN_MS;
   playDamageSound();
   moveHistory.push(captureGameState());
   lives = Math.max(0, lives - 1);
@@ -1498,14 +1568,23 @@ function handlePointerDown(event) {
   const bounds = canvas.getBoundingClientRect();
   const pointerX = event.clientX - bounds.left;
   const pointerY = event.clientY - bounds.top;
+  if (event.pointerType === "touch") {
+    touchGesture = {
+      pointerId: event.pointerId,
+      startX: pointerX,
+      startY: pointerY,
+    };
+  }
   if (gameState === GameState.LEVEL_CLEAR) {
     const { startButton } = getLevelClearLayout(bounds.width, bounds.height);
     if (
       pointerX >= startButton.x && pointerX <= startButton.x + startButton.width &&
       pointerY >= startButton.y && pointerY <= startButton.y + startButton.height
     ) {
+      touchGesture = null;
       startNextLevel();
     }
+    touchGesture = null;
     return;
   }
 
@@ -1514,6 +1593,7 @@ function handlePointerDown(event) {
     pointerX >= hud.soundButton.x && pointerX <= hud.soundButton.x + hud.soundButton.width &&
     pointerY >= hud.soundButton.y && pointerY <= hud.soundButton.y + hud.soundButton.height
   ) {
+    touchGesture = null;
     toggleAudioMute();
     return;
   }
@@ -1521,6 +1601,7 @@ function handlePointerDown(event) {
     pointerX >= hud.undoButton.x && pointerX <= hud.undoButton.x + hud.undoButton.width &&
     pointerY >= hud.undoButton.y && pointerY <= hud.undoButton.y + hud.undoButton.height
   ) {
+    touchGesture = null;
     undoMove();
     return;
   }
@@ -1529,6 +1610,7 @@ function handlePointerDown(event) {
     pointerX >= hud.passButton.x && pointerX <= hud.passButton.x + hud.passButton.width &&
     pointerY >= hud.passButton.y && pointerY <= hud.passButton.y + hud.passButton.height
   ) {
+    touchGesture = null;
     passTurn();
     return;
   }
@@ -1537,6 +1619,7 @@ function handlePointerDown(event) {
     pointerX >= hud.levelTwoButton.x && pointerX <= hud.levelTwoButton.x + hud.levelTwoButton.width &&
     pointerY >= hud.levelTwoButton.y && pointerY <= hud.levelTwoButton.y + hud.levelTwoButton.height
   ) {
+    touchGesture = null;
     const levelTwoConfig = LEVEL_CONFIGS.find((config) => config.number === 2);
     if (levelTwoConfig === undefined) {
       throw new RangeError("Level 2 is not configured.");
@@ -1548,7 +1631,23 @@ function handlePointerDown(event) {
     pointerX >= hud.restartButton.x && pointerX <= hud.restartButton.x + hud.restartButton.width &&
     pointerY >= hud.restartButton.y && pointerY <= hud.restartButton.y + hud.restartButton.height
   ) {
+    touchGesture = null;
     restartGame();
+    return;
+  }
+
+  if (touchGesture !== null && event.pointerType === "touch") {
+    if (tutorialTipVisible) {
+      const { dismissButton } = getTutorialTipLayout(bounds.width);
+      if (
+        pointerX >= dismissButton.x && pointerX <= dismissButton.x + dismissButton.width &&
+        pointerY >= dismissButton.y && pointerY <= dismissButton.y + dismissButton.height
+      ) {
+        touchGesture = null;
+        tutorialTipVisible = false;
+        return;
+      }
+    }
     return;
   }
 
@@ -1578,6 +1677,57 @@ function handlePointerDown(event) {
   }
 
   requestPlayerMove(row - player.row, col - player.col);
+}
+
+function handlePointerUp(event) {
+  if (touchGesture === null || event.pointerId !== touchGesture.pointerId) {
+    return;
+  }
+
+  const gesture = touchGesture;
+  touchGesture = null;
+  unlockAudio();
+
+  if (gameState === GameState.GAME_OVER || gameState === GameState.LEVEL_CLEAR) {
+    return;
+  }
+
+  const bounds = canvas.getBoundingClientRect();
+  const endX = event.clientX - bounds.left;
+  const endY = event.clientY - bounds.top;
+  const deltaX = endX - gesture.startX;
+  const deltaY = endY - gesture.startY;
+
+  if (Math.max(Math.abs(deltaX), Math.abs(deltaY)) >= SWIPE_THRESHOLD_PX) {
+    if (Math.abs(deltaX) > Math.abs(deltaY)) {
+      requestPlayerMove(0, deltaX > 0 ? 1 : -1);
+    } else {
+      requestPlayerMove(deltaY > 0 ? 1 : -1, 0);
+    }
+    return;
+  }
+
+  const { gap, cellSize, left, top } = getGridLayout(bounds.width, bounds.height);
+  const localX = endX - left;
+  const localY = endY - top;
+  const stride = cellSize + gap;
+  const col = Math.floor(localX / stride);
+  const row = Math.floor(localY / stride);
+
+  if (
+    row < 0 || row >= ROWS || col < 0 || col >= COLS ||
+    localX - col * stride >= cellSize || localY - row * stride >= cellSize
+  ) {
+    return;
+  }
+
+  requestPlayerMove(row - player.row, col - player.col);
+}
+
+function handlePointerCancel(event) {
+  if (touchGesture !== null && event.pointerId === touchGesture.pointerId) {
+    touchGesture = null;
+  }
 }
 
 function render() {
@@ -1637,6 +1787,8 @@ function gameLoop(timestamp) {
 
 window.addEventListener("keydown", handleKeyDown);
 canvas.addEventListener("pointerdown", handlePointerDown);
+canvas.addEventListener("pointerup", handlePointerUp);
+canvas.addEventListener("pointercancel", handlePointerCancel);
 window.addEventListener("resize", resizeCanvas);
 resizeCanvas();
 window.requestAnimationFrame(gameLoop);
