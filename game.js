@@ -26,9 +26,21 @@ const grid = createGrid(ROWS, COLS);
 grid[0][0].isStart = true;
 grid[ROWS - 1][COLS - 1].isGoal = true;
 
+const MOVE_DURATION = 0.16;
+const player = {
+  row: 0,
+  col: 0,
+  fromRow: 0,
+  fromCol: 0,
+  toRow: 0,
+  toCol: 0,
+  progress: 1,
+};
+
 let gameState = GameState.TITLE;
 let previousFrameTime = null;
 let portalAngle = 0;
+let queuedMove = null;
 
 function resizeCanvas() {
   const { width, height } = canvas.getBoundingClientRect();
@@ -42,11 +54,70 @@ function resizeCanvas() {
 function update(dt) {
   portalAngle = (portalAngle + dt * 1.8) % (Math.PI * 2);
 
+  if (player.progress < 1) {
+    player.progress = Math.min(1, player.progress + dt / MOVE_DURATION);
+
+    if (player.progress === 1 && queuedMove !== null) {
+      const { rowDelta, colDelta } = queuedMove;
+      queuedMove = null;
+      startPlayerMove(player.row + rowDelta, player.col + colDelta);
+    }
+  }
+
   switch (gameState) {
     case GameState.TITLE:
       break;
     case GameState.PLAYING:
       break;
+  }
+}
+
+function startPlayerMove(row, col) {
+  player.fromRow = player.row;
+  player.fromCol = player.col;
+  player.toRow = row;
+  player.toCol = col;
+  player.row = row;
+  player.col = col;
+  player.progress = 0;
+  gameState = GameState.PLAYING;
+}
+
+function requestPlayerMove(rowDelta, colDelta) {
+  if (Math.abs(rowDelta) + Math.abs(colDelta) !== 1) {
+    return;
+  }
+
+  const nextRow = player.row + rowDelta;
+  const nextCol = player.col + colDelta;
+  if (nextRow < 0 || nextRow >= ROWS || nextCol < 0 || nextCol >= COLS) {
+    return;
+  }
+
+  if (player.progress < 1) {
+    queuedMove = { rowDelta, colDelta };
+    return;
+  }
+
+  startPlayerMove(nextRow, nextCol);
+}
+
+function handleKeyDown(event) {
+  const directions = {
+    w: [-1, 0],
+    arrowup: [-1, 0],
+    s: [1, 0],
+    arrowdown: [1, 0],
+    a: [0, -1],
+    arrowleft: [0, -1],
+    d: [0, 1],
+    arrowright: [0, 1],
+  };
+  const direction = directions[event.key.toLowerCase()];
+
+  if (direction) {
+    event.preventDefault();
+    requestPlayerMove(direction[0], direction[1]);
   }
 }
 
@@ -115,8 +186,7 @@ function drawTile(tile, x, y, size) {
   context.fillText(String(tile.value), centerX, centerY);
 }
 
-function render() {
-  const { width, height } = canvas.getBoundingClientRect();
+function getGridLayout(width, height) {
   const gap = Math.min(4, Math.max(1, Math.floor(Math.min(width, height) * 0.006)));
   const padding = Math.min(24, Math.min(width, height) * 0.04);
   const cellSize = Math.max(
@@ -131,6 +201,52 @@ function render() {
   const left = (width - gridWidth) / 2;
   const top = (height - gridHeight) / 2;
 
+  return { gap, cellSize, left, top };
+}
+
+function drawPlayer(cellSize, gap, left, top) {
+  const row = player.fromRow + (player.toRow - player.fromRow) * player.progress;
+  const col = player.fromCol + (player.toCol - player.fromCol) * player.progress;
+  const centerX = left + col * (cellSize + gap) + cellSize / 2;
+  const centerY = top + row * (cellSize + gap) + cellSize / 2;
+  const radius = cellSize * 0.3;
+
+  context.beginPath();
+  context.arc(centerX, centerY, radius, 0, Math.PI * 2);
+  context.fillStyle = "#ffd166";
+  context.fill();
+  context.lineWidth = Math.max(1, cellSize * 0.07);
+  context.strokeStyle = "#fff2c4";
+  context.stroke();
+}
+
+function handlePointerDown(event) {
+  if (event.button !== 0) {
+    return;
+  }
+
+  const bounds = canvas.getBoundingClientRect();
+  const { gap, cellSize, left, top } = getGridLayout(bounds.width, bounds.height);
+  const localX = event.clientX - bounds.left - left;
+  const localY = event.clientY - bounds.top - top;
+  const stride = cellSize + gap;
+  const col = Math.floor(localX / stride);
+  const row = Math.floor(localY / stride);
+
+  if (
+    row < 0 || row >= ROWS || col < 0 || col >= COLS ||
+    localX - col * stride >= cellSize || localY - row * stride >= cellSize
+  ) {
+    return;
+  }
+
+  requestPlayerMove(row - player.row, col - player.col);
+}
+
+function render() {
+  const { width, height } = canvas.getBoundingClientRect();
+  const { gap, cellSize, left, top } = getGridLayout(width, height);
+
   context.fillStyle = "#151923";
   context.clearRect(0, 0, width, height);
   context.fillRect(0, 0, width, height);
@@ -142,6 +258,8 @@ function render() {
       drawTile(tile, x, y, cellSize);
     }
   }
+
+  drawPlayer(cellSize, gap, left, top);
 }
 
 function gameLoop(timestamp) {
@@ -153,6 +271,8 @@ function gameLoop(timestamp) {
   window.requestAnimationFrame(gameLoop);
 }
 
+window.addEventListener("keydown", handleKeyDown);
+canvas.addEventListener("pointerdown", handlePointerDown);
 window.addEventListener("resize", resizeCanvas);
 resizeCanvas();
 window.requestAnimationFrame(gameLoop);
