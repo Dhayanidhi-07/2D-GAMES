@@ -62,7 +62,7 @@ const LEVEL_CONFIGS = Object.freeze([
       Rule.MULTIPLES_OF_3,
       Rule.GT_5_AND_LT_10,
     ]),
-    movesPerRuleShift: 2,
+    movesPerRuleShift: 1,
     tutorial: false,
   }),
   Object.freeze({
@@ -264,6 +264,7 @@ function createGrid(rows, cols) {
       value: 0,
       isStart: false,
       isGoal: false,
+      isKey: false,
       visited: false,
     })),
   );
@@ -274,6 +275,23 @@ let guaranteedPath;
 let visitedPath = [];
 let particles = [];
 const MAX_PARTICLES = 220;
+let keyCollected = false;
+let keyTile = null;
+
+function placeLevelKey(config) {
+  if (config.number !== 4) {
+    keyCollected = false;
+    keyTile = null;
+    return;
+  }
+
+  const keyPathIndex = Math.max(1, Math.floor(guaranteedPath.length * 0.55));
+  const keyPosition = guaranteedPath[Math.min(keyPathIndex, guaranteedPath.length - 2)];
+  const tile = grid[keyPosition.row][keyPosition.col];
+  tile.isKey = true;
+  keyCollected = false;
+  keyTile = { row: tile.row, col: tile.col };
+}
 
 function loadLevel(config) {
   LEVEL_CONFIG = config;
@@ -295,6 +313,7 @@ function loadLevel(config) {
       : [ROWS - 1];
   let generatedSeed = GRID_SEED + config.number;
   guaranteedPath = seedSolvableGrid(grid, RULE_CYCLE, MOVES_PER_RULE_SHIFT, generatedSeed);
+  placeLevelKey(config);
 
   if (config.number >= 2) {
     for (let attempt = 0; attempt < 32 &&
@@ -306,6 +325,7 @@ function loadLevel(config) {
       grid[0][0].visited = true;
       grid[ROWS - 1][COLS - 1].isGoal = true;
       guaranteedPath = seedSolvableGrid(grid, RULE_CYCLE, MOVES_PER_RULE_SHIFT, generatedSeed);
+      placeLevelKey(config);
     }
 
     if (!verifyHazardSolvable(grid, guaranteedPath, ROWS, COLS, RULE_CYCLE, MOVES_PER_RULE_SHIFT, config.number)) {
@@ -399,6 +419,8 @@ function captureGameState() {
     gameState,
     visitedTiles,
     visitedPath: visitedPath.map((tile) => ({ ...tile })),
+    keyCollected,
+    keyTile: keyTile === null ? null : { ...keyTile },
   };
 }
 
@@ -432,11 +454,17 @@ function restoreGameState(snapshot) {
   inputCooldownUntil = 0;
 
   const visitedTiles = new Set(snapshot.visitedTiles);
+  keyCollected = snapshot.keyCollected;
+  keyTile = snapshot.keyTile === null ? null : { ...snapshot.keyTile };
   visitedPath = snapshot.visitedPath.map((tile) => ({ ...tile }));
   particles = [];
   for (const row of grid) {
     for (const tile of row) {
       tile.visited = visitedTiles.has(tile.row * COLS + tile.col);
+      tile.isKey = keyTile !== null &&
+        tile.row === keyTile.row &&
+        tile.col === keyTile.col &&
+        !keyCollected;
     }
   }
 }
@@ -717,6 +745,11 @@ function update(dt) {
       const arrivedTile = grid[player.toRow][player.toCol];
       const reachedGoal = player.row === ROWS - 1 && player.col === COLS - 1;
       arrivedTile.visited = true;
+      if (arrivedTile.isKey && level === 4 && !keyCollected) {
+        keyCollected = true;
+        arrivedTile.isKey = false;
+        spawnParticleBurst(arrivedTile.row, arrivedTile.col, "step");
+      }
       visitedPath.push({ row: arrivedTile.row, col: arrivedTile.col });
       score += 1;
       movesSinceRuleShift += 1;
@@ -882,6 +915,11 @@ function requestPlayerMove(rowDelta, colDelta) {
   }
 
   const targetTile = grid[nextRow][nextCol];
+  if (targetTile.isGoal && level === 4 && !keyCollected) {
+    spawnParticleBurst(nextRow, nextCol, "hit");
+    triggerInvalidMove(rowDelta, colDelta);
+    return;
+  }
   if (
     !evaluateRule(targetTile.value, RULE_CYCLE[activeRuleIndex]) ||
     isHazardCell(nextRow, nextCol)
@@ -1062,6 +1100,38 @@ function drawTile(tile, x, y, size) {
   context.textAlign = "center";
   context.textBaseline = "middle";
   context.fillText(String(tile.value), centerX, centerY);
+
+  if (tile.isKey) {
+    context.save();
+    context.translate(centerX, centerY);
+    context.rotate(portalAngle * 0.35);
+    context.strokeStyle = "#ffe28a";
+    context.fillStyle = "#ffd166";
+    context.lineWidth = Math.max(1, size * 0.07);
+    context.beginPath();
+    context.arc(-size * 0.11, -size * 0.05, size * 0.1, 0, Math.PI * 2);
+    context.stroke();
+    context.beginPath();
+    context.moveTo(-size * 0.01, -size * 0.05);
+    context.lineTo(size * 0.16, -size * 0.05);
+    context.lineTo(size * 0.16, size * 0.07);
+    context.moveTo(size * 0.08, size * 0.07);
+    context.lineTo(size * 0.08, size * 0);
+    context.stroke();
+    context.restore();
+  }
+
+  if (tile.isGoal && level === 4 && !keyCollected) {
+    context.save();
+    context.fillStyle = "#ff777f";
+    context.font = `700 ${Math.max(7, size * 0.23)}px system-ui, sans-serif`;
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.shadowColor = "#ff777f";
+    context.shadowBlur = size * 0.12;
+    context.fillText("LOCK", centerX, centerY);
+    context.restore();
+  }
 }
 
 function drawBreadcrumbTrail(cellSize, gap, left, top) {
@@ -1398,7 +1468,11 @@ function drawRuleHud(width) {
   const hintWidth = Math.max(0, undoButton.x - panelX - 18);
   if (hintWidth > 0) {
     context.fillText(
-      level >= 2 ? "AMBER NEXT" : "Z TO UNDO",
+      level === 4
+        ? (keyCollected ? "KEY COLLECTED" : "COLLECT KEY")
+        : level >= 2
+          ? "AMBER NEXT"
+          : "Z TO UNDO",
       panelX + 10,
       panelY + 82,
       hintWidth,
