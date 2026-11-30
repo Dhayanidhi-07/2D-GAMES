@@ -34,7 +34,7 @@ const RULE_LABELS = Object.freeze({
   [Rule.GT_5_AND_LT_10]: ">5 AND <10",
 });
 const MOVES_PER_RULE_SHIFT = 5;
-const HUD_HEIGHT = 74;
+const HUD_HEIGHT = 92;
 const STARTING_LIVES = 3;
 const INVALID_FLASH_DURATION = 0.24;
 const INVALID_SHAKE_DURATION = 0.28;
@@ -169,6 +169,8 @@ let activeRuleIndex = 0;
 let movesSinceRuleShift = 0;
 let score = 0;
 let lives = STARTING_LIVES;
+let level = 1;
+let elapsedSeconds = 0;
 
 const MOVE_DURATION = 0.16;
 const player = {
@@ -205,6 +207,10 @@ function update(dt) {
 
   if (gameState === GameState.GAME_OVER) {
     return;
+  }
+
+  if (gameState === GameState.PLAYING) {
+    elapsedSeconds += dt;
   }
 
   if (player.progress < 1) {
@@ -294,6 +300,8 @@ function triggerInvalidMove(rowDelta, colDelta) {
   if (lives === 0) {
     queuedMove = null;
     gameState = GameState.GAME_OVER;
+  } else {
+    gameState = GameState.PLAYING;
   }
 }
 
@@ -404,13 +412,24 @@ function getGridLayout(width, height) {
   return { gap, cellSize, left, top };
 }
 
+function formatElapsedTime() {
+  const totalSeconds = Math.floor(elapsedSeconds);
+  const minutes = String(Math.floor(totalSeconds / 60)).padStart(2, "0");
+  const seconds = String(totalSeconds % 60).padStart(2, "0");
+  return `${minutes}:${seconds}`;
+}
+
 function drawRuleHud(width) {
   const inset = Math.min(14, width * 0.04);
   const panelX = inset;
   const panelY = 7;
   const panelWidth = width - inset * 2;
-  const panelHeight = 62;
-  const columnWidth = panelWidth / 3;
+  const panelHeight = 80;
+  const badgeX = panelX + 8;
+  const badgeWidth = 40;
+  const contentX = badgeX + badgeWidth + 8;
+  const contentWidth = panelX + panelWidth - contentX - 8;
+  const columnWidth = contentWidth / 3;
   const activeRule = RULE_CYCLE[activeRuleIndex];
   const nextRule = RULE_CYCLE[(activeRuleIndex + 1) % RULE_CYCLE.length];
   const movesRemaining = MOVES_PER_RULE_SHIFT - movesSinceRuleShift;
@@ -422,24 +441,35 @@ function drawRuleHud(width) {
   context.lineWidth = 1;
   context.stroke();
 
+  drawRoundedRect(badgeX, panelY + 9, badgeWidth, 30, 6);
+  context.fillStyle = "#2d3648";
+  context.fill();
+  context.textAlign = "center";
   context.textBaseline = "middle";
+  context.fillStyle = "#8994aa";
+  context.font = "700 6px system-ui, sans-serif";
+  context.fillText("LEVEL", badgeX + badgeWidth / 2, panelY + 17);
+  context.fillStyle = "#ffd166";
+  context.font = "700 11px system-ui, sans-serif";
+  context.fillText(String(level).padStart(2, "0"), badgeX + badgeWidth / 2, panelY + 30);
+
   context.textAlign = "left";
   context.font = "700 7px system-ui, sans-serif";
   context.fillStyle = "#8994aa";
-  context.fillText("ACTIVE RULE", panelX + 10, panelY + 11);
-  context.fillText("NEXT RULE", panelX + columnWidth + 8, panelY + 11);
-  context.fillText("SHIFT IN", panelX + columnWidth * 2 + 6, panelY + 11);
+  context.fillText("ACTIVE RULE", contentX, panelY + 13);
+  context.fillText("NEXT RULE", contentX + columnWidth, panelY + 13);
+  context.fillText("SHIFT IN", contentX + columnWidth * 2, panelY + 13);
 
   context.font = "700 9px system-ui, sans-serif";
   context.fillStyle = "#e7edf8";
-  context.fillText(RULE_LABELS[activeRule], panelX + 10, panelY + 23);
+  context.fillText(RULE_LABELS[activeRule], contentX, panelY + 27, columnWidth - 5);
   context.fillStyle = "#aeb8ca";
-  context.fillText(RULE_LABELS[nextRule], panelX + columnWidth + 8, panelY + 23);
+  context.fillText(RULE_LABELS[nextRule], contentX + columnWidth, panelY + 27, columnWidth - 5);
   context.fillStyle = "#ffd166";
-  context.fillText(`${movesRemaining} MOVES`, panelX + columnWidth * 2 + 6, panelY + 23);
+  context.fillText(`${movesRemaining} MOVES`, contentX + columnWidth * 2, panelY + 27, columnWidth - 5);
 
   const barX = panelX + 10;
-  const barY = panelY + 36;
+  const barY = panelY + 42;
   const barWidth = panelWidth - 20;
   drawRoundedRect(barX, barY, barWidth, 3, 1.5);
   context.fillStyle = "#343d50";
@@ -458,10 +488,13 @@ function drawRuleHud(width) {
   context.font = "700 8px system-ui, sans-serif";
   context.fillStyle = "#c2cada";
   context.textAlign = "left";
-  context.fillText(`SCORE ${score}`, panelX + 10, panelY + 53);
-  context.textAlign = "right";
+  context.fillText(`SCORE ${score}`, panelX + 10, panelY + 63);
+  context.textAlign = "center";
   context.fillStyle = lives === 1 ? "#ff777f" : "#c2cada";
-  context.fillText(`LIVES ${lives}`, panelX + panelWidth - 10, panelY + 53);
+  context.fillText(`LIVES ${lives}`, panelX + panelWidth / 2, panelY + 63);
+  context.textAlign = "right";
+  context.fillStyle = "#c2cada";
+  context.fillText(`TIME ${formatElapsedTime()}`, panelX + panelWidth - 10, panelY + 63);
 }
 
 function drawPlayer(cellSize, gap, left, top) {
