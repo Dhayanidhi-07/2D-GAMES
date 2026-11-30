@@ -215,6 +215,12 @@ let elapsedSeconds = 0;
 let validMoveCount = 0;
 let invalidMoveCount = 0;
 let completionStats = null;
+let campaignStats = {
+  totalTime: 0,
+  validMoves: 0,
+  invalidMoves: 0,
+  completedLevels: 0,
+};
 let tutorialTipVisible = LEVEL_CONFIG.tutorial;
 let hazardRow = 0;
 let hazardCol = 0;
@@ -268,6 +274,12 @@ function captureGameState() {
     validMoveCount,
     invalidMoveCount,
     completionStats,
+    campaignStats: {
+      totalTime: campaignStats.totalTime,
+      validMoves: campaignStats.validMoves,
+      invalidMoves: campaignStats.invalidMoves,
+      completedLevels: campaignStats.completedLevels,
+    },
     hazardRow,
     hazardCol,
     gameState,
@@ -287,6 +299,12 @@ function restoreGameState(snapshot) {
   validMoveCount = snapshot.validMoveCount;
   invalidMoveCount = snapshot.invalidMoveCount;
   completionStats = snapshot.completionStats;
+  campaignStats = {
+    totalTime: snapshot.campaignStats.totalTime,
+    validMoves: snapshot.campaignStats.validMoves,
+    invalidMoves: snapshot.campaignStats.invalidMoves,
+    completedLevels: snapshot.campaignStats.completedLevels,
+  };
   hazardRow = snapshot.hazardRow;
   hazardCol = snapshot.hazardCol;
   gameState = snapshot.gameState;
@@ -327,6 +345,14 @@ function startLevel(config, resetRunStats) {
   validMoveCount = 0;
   invalidMoveCount = 0;
   completionStats = null;
+  if (resetRunStats) {
+    campaignStats = {
+      totalTime: 0,
+      validMoves: 0,
+      invalidMoves: 0,
+      completedLevels: 0,
+    };
+  }
   tutorialTipVisible = config.tutorial;
   Object.assign(player, {
     row: 0,
@@ -605,6 +631,24 @@ function update(dt) {
   }
 }
 
+function getCampaignAccuracy(validMoves, invalidMoves) {
+  const attempts = validMoves + invalidMoves;
+  return attempts === 0 ? 100 : Math.round(validMoves / attempts * 100);
+}
+
+function getCampaignRank(accuracyPercent, totalTime) {
+  if (accuracyPercent >= 95 && totalTime <= 180) {
+    return "S";
+  }
+  if (accuracyPercent >= 85) {
+    return "A";
+  }
+  if (accuracyPercent >= 70) {
+    return "B";
+  }
+  return "C";
+}
+
 function completeLevel() {
   playVictorySound();
   const totalAttempts = validMoveCount + invalidMoveCount;
@@ -614,6 +658,16 @@ function completeLevel() {
   const totalBonus = timeBonus + accuracyBonus;
 
   score += totalBonus;
+  campaignStats.totalTime += elapsedSeconds;
+  campaignStats.validMoves += validMoveCount;
+  campaignStats.invalidMoves += invalidMoveCount;
+  campaignStats.completedLevels += 1;
+
+  const campaignAttempts = campaignStats.validMoves + campaignStats.invalidMoves;
+  const campaignAccuracy = campaignAttempts === 0
+    ? 100
+    : Math.round(campaignStats.validMoves / campaignAttempts * 100);
+
   completionStats = {
     elapsedSeconds,
     accuracyPercent: Math.round(accuracy * 100),
@@ -621,6 +675,9 @@ function completeLevel() {
     accuracyBonus,
     totalBonus,
     finalScore: score,
+    campaignTotalTime: campaignStats.totalTime,
+    campaignAccuracyPercent: campaignAccuracy,
+    campaignRank: getCampaignRank(campaignAccuracy, campaignStats.totalTime),
   };
   queuedMove = null;
   gameState = GameState.LEVEL_CLEAR;
@@ -1306,10 +1363,15 @@ function drawGameOver(width, height) {
   context.fillStyle = "rgba(10, 12, 19, 0.78)";
   context.fillRect(0, 0, width, height);
 
-  const panelWidth = Math.min(260, width - 32);
-  const panelHeight = 104;
+  const panelWidth = Math.min(280, width - 32);
+  const panelHeight = 168;
   const panelX = (width - panelWidth) / 2;
   const panelY = (height - panelHeight) / 2;
+  const totalTime = campaignStats.totalTime + elapsedSeconds;
+  const accuracyPercent = getCampaignAccuracy(
+    campaignStats.validMoves + validMoveCount,
+    campaignStats.invalidMoves + invalidMoveCount,
+  );
   drawRoundedRect(panelX, panelY, panelWidth, panelHeight, 12);
   context.fillStyle = "#202635";
   context.fill();
@@ -1321,18 +1383,23 @@ function drawGameOver(width, height) {
   context.textBaseline = "middle";
   context.fillStyle = "#ff777f";
   context.font = "700 20px system-ui, sans-serif";
-  context.fillText("GAME OVER", width / 2, panelY + 32);
+  context.fillText("CAMPAIGN FAILED", width / 2, panelY + 30);
   context.fillStyle = "#e7edf8";
   context.font = "600 12px system-ui, sans-serif";
-  context.fillText(`FINAL SCORE  ${score}`, width / 2, panelY + 60);
+  context.fillText(`TOTAL SCORE  ${score}`, width / 2, panelY + 58);
   context.fillStyle = "#aeb8ca";
-  context.font = "10px system-ui, sans-serif";
-  context.fillText("Press R or Restart", width / 2, panelY + 82);
+  context.font = "600 10px system-ui, sans-serif";
+  context.fillText(`TOTAL TIME  ${formatTime(totalTime)}`, width / 2, panelY + 82);
+  context.fillText(`OVERALL ACCURACY  ${accuracyPercent}%`, width / 2, panelY + 104);
+  context.fillText(`LEVELS CLEARED  ${campaignStats.completedLevels}/2`, width / 2, panelY + 126);
+  context.fillStyle = "#ff777f";
+  context.font = "700 9px system-ui, sans-serif";
+  context.fillText("PRESS R OR RESTART", width / 2, panelY + 150);
 }
 
 function getLevelClearLayout(width, height) {
   const panelWidth = Math.min(300, width - 32);
-  const panelHeight = 228;
+  const panelHeight = level === 2 ? 286 : 228;
   const panel = {
     x: (width - panelWidth) / 2,
     y: (height - panelHeight) / 2,
@@ -1372,7 +1439,7 @@ function drawLevelClearModal(width, height) {
   context.textBaseline = "middle";
   context.fillStyle = "#70d6b3";
   context.font = "700 18px system-ui, sans-serif";
-  context.fillText(`LEVEL ${level} CLEAR`, width / 2, panel.y + 29);
+  context.fillText(level === 2 ? "CAMPAIGN COMPLETE" : `LEVEL ${level} CLEAR`, width / 2, panel.y + 29);
   context.fillStyle = "#c2cada";
   context.font = "600 10px system-ui, sans-serif";
   context.fillText(`TIME  ${formatTime(completionStats.elapsedSeconds)}`, width / 2, panel.y + 57);
@@ -1404,12 +1471,22 @@ function drawLevelClearModal(width, height) {
   context.font = "600 10px system-ui, sans-serif";
   context.fillText(`SCORE  ${completionStats.finalScore}`, width / 2, panel.y + 173);
 
+  if (level === 2) {
+    context.fillStyle = "#ffd166";
+    context.font = "700 13px system-ui, sans-serif";
+    context.fillText(`RANK ${completionStats.campaignRank}`, width / 2, panel.y + 194);
+    context.fillStyle = "#c2cada";
+    context.font = "600 9px system-ui, sans-serif";
+    context.fillText(`TOTAL TIME  ${formatTime(completionStats.campaignTotalTime)}`, width / 2, panel.y + 214);
+    context.fillText(`OVERALL ACCURACY  ${completionStats.campaignAccuracyPercent}%`, width / 2, panel.y + 231);
+  }
+
   drawRoundedRect(startButton.x, startButton.y, startButton.width, startButton.height, 9);
   context.fillStyle = "#70d6b3";
   context.fill();
   context.fillStyle = "#10251f";
   context.font = "700 10px system-ui, sans-serif";
-  context.fillText(level === 1 ? "START LEVEL 2" : "RESTART LEVEL 2", width / 2, startButton.y + 17);
+  context.fillText(level === 1 ? "START LEVEL 2" : "PLAY AGAIN", width / 2, startButton.y + 17);
 }
 
 function handlePointerDown(event) {
