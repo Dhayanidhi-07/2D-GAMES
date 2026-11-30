@@ -7,8 +7,6 @@ const GameState = Object.freeze({
   GAME_OVER: "GAME_OVER",
 });
 
-const ROWS = 20;
-const COLS = 20;
 const GRID_SEED = 0x2d6a4e;
 
 const Rule = Object.freeze({
@@ -19,13 +17,16 @@ const Rule = Object.freeze({
   GT_5_AND_LT_10: "GT_5_AND_LT_10",
 });
 
-const RULE_CYCLE = Object.freeze([
-  Rule.EVEN,
-  Rule.ODD,
-  Rule.MULTIPLES_OF_3,
-  Rule.PRIME,
-  Rule.GT_5_AND_LT_10,
-]);
+const LEVEL_CONFIG = Object.freeze({
+  number: 1,
+  rows: 5,
+  cols: 5,
+  rules: Object.freeze([Rule.EVEN, Rule.ODD]),
+  movesPerRuleShift: 2,
+});
+const ROWS = LEVEL_CONFIG.rows;
+const COLS = LEVEL_CONFIG.cols;
+const RULE_CYCLE = LEVEL_CONFIG.rules;
 const RULE_LABELS = Object.freeze({
   [Rule.EVEN]: "EVEN",
   [Rule.ODD]: "ODD",
@@ -33,8 +34,10 @@ const RULE_LABELS = Object.freeze({
   [Rule.PRIME]: "PRIME",
   [Rule.GT_5_AND_LT_10]: ">5 AND <10",
 });
-const MOVES_PER_RULE_SHIFT = 5;
+const MOVES_PER_RULE_SHIFT = LEVEL_CONFIG.movesPerRuleShift;
 const HUD_HEIGHT = 110;
+const TUTORIAL_TIP_HEIGHT = 54;
+const TUTORIAL_TIP_GAP = 8;
 const STARTING_LIVES = 3;
 const INVALID_FLASH_DURATION = 0.24;
 const INVALID_SHAKE_DURATION = 0.28;
@@ -169,8 +172,9 @@ let activeRuleIndex = 0;
 let movesSinceRuleShift = 0;
 let score = 0;
 let lives = STARTING_LIVES;
-let level = 1;
+let level = LEVEL_CONFIG.number;
 let elapsedSeconds = 0;
+let tutorialTipVisible = true;
 const moveHistory = [];
 
 const MOVE_DURATION = 0.16;
@@ -250,7 +254,7 @@ function restartGame() {
   movesSinceRuleShift = 0;
   score = 0;
   lives = STARTING_LIVES;
-  level = 1;
+  level = LEVEL_CONFIG.number;
   elapsedSeconds = 0;
   Object.assign(player, {
     row: 0,
@@ -393,6 +397,11 @@ function triggerInvalidMove(rowDelta, colDelta) {
 
 function handleKeyDown(event) {
   const key = event.key.toLowerCase();
+  if (key === "escape" && tutorialTipVisible) {
+    event.preventDefault();
+    tutorialTipVisible = false;
+    return;
+  }
   if (key === "z" && !event.repeat) {
     event.preventDefault();
     undoMove();
@@ -494,7 +503,8 @@ function drawTile(tile, x, y, size) {
 function getGridLayout(width, height) {
   const gap = Math.min(4, Math.max(1, Math.floor(Math.min(width, height) * 0.006)));
   const padding = Math.min(24, Math.min(width, height) * 0.04);
-  const playAreaHeight = Math.max(0, height - HUD_HEIGHT);
+  const contentTop = HUD_HEIGHT + (tutorialTipVisible ? TUTORIAL_TIP_HEIGHT + TUTORIAL_TIP_GAP : 0);
+  const playAreaHeight = Math.max(0, height - contentTop);
   const cellSize = Math.max(
     0,
     Math.min(
@@ -505,7 +515,7 @@ function getGridLayout(width, height) {
   const gridWidth = cellSize * COLS + gap * (COLS - 1);
   const gridHeight = cellSize * ROWS + gap * (ROWS - 1);
   const left = (width - gridWidth) / 2;
-  const top = HUD_HEIGHT + (playAreaHeight - gridHeight) / 2;
+  const top = contentTop + (playAreaHeight - gridHeight) / 2;
 
   return { gap, cellSize, left, top };
 }
@@ -653,6 +663,73 @@ function drawRuleHud(width) {
   drawHudButton(restartButton, "RESTART", true);
 }
 
+function getTutorialTipLayout(width) {
+  const inset = Math.min(14, width * 0.04);
+  const panel = {
+    x: inset,
+    y: HUD_HEIGHT + TUTORIAL_TIP_GAP,
+    width: width - inset * 2,
+    height: TUTORIAL_TIP_HEIGHT,
+  };
+
+  return {
+    panel,
+    dismissButton: {
+      x: panel.x + panel.width - 25,
+      y: panel.y + 6,
+      width: 18,
+      height: 18,
+    },
+  };
+}
+
+function drawTutorialTip(width) {
+  if (!tutorialTipVisible) {
+    return;
+  }
+
+  const { panel, dismissButton } = getTutorialTipLayout(width);
+  drawRoundedRect(panel.x, panel.y, panel.width, panel.height, 8);
+  context.fillStyle = "#263244";
+  context.fill();
+  context.strokeStyle = "#53657e";
+  context.lineWidth = 1;
+  context.stroke();
+
+  context.textAlign = "left";
+  context.textBaseline = "middle";
+  context.fillStyle = "#ffd166";
+  context.font = "700 7px system-ui, sans-serif";
+  context.fillText(`LEVEL ${level} TUTORIAL`, panel.x + 10, panel.y + 11);
+
+  const activeRule = RULE_LABELS[RULE_CYCLE[activeRuleIndex]];
+  const guidance = gameState === GameState.GAME_OVER
+    ? "Out of lives. Undo a move or restart to retry."
+    : gameState === GameState.TITLE
+      ? `Start on green. Follow ${activeRule} tiles to the portal.`
+      : `Active rule ${activeRule}: step onto matching tiles.`;
+  context.fillStyle = "#e7edf8";
+  context.font = "600 8px system-ui, sans-serif";
+  context.fillText(guidance, panel.x + 10, panel.y + 27, panel.width - 40);
+  context.fillStyle = "#aeb8ca";
+  context.font = "7px system-ui, sans-serif";
+  context.fillText("WASD/arrows or tap an adjacent tile.", panel.x + 10, panel.y + 42, panel.width - 40);
+
+  drawRoundedRect(
+    dismissButton.x,
+    dismissButton.y,
+    dismissButton.width,
+    dismissButton.height,
+    5,
+  );
+  context.fillStyle = "#354052";
+  context.fill();
+  context.fillStyle = "#e7edf8";
+  context.font = "700 10px system-ui, sans-serif";
+  context.textAlign = "center";
+  context.fillText("X", dismissButton.x + dismissButton.width / 2, dismissButton.y + 9);
+}
+
 function drawPlayer(cellSize, gap, left, top) {
   const row = player.fromRow + (player.toRow - player.fromRow) * player.progress;
   const col = player.fromCol + (player.toCol - player.fromCol) * player.progress;
@@ -721,6 +798,17 @@ function handlePointerDown(event) {
     return;
   }
 
+  if (tutorialTipVisible) {
+    const { dismissButton } = getTutorialTipLayout(bounds.width);
+    if (
+      pointerX >= dismissButton.x && pointerX <= dismissButton.x + dismissButton.width &&
+      pointerY >= dismissButton.y && pointerY <= dismissButton.y + dismissButton.height
+    ) {
+      tutorialTipVisible = false;
+      return;
+    }
+  }
+
   const { gap, cellSize, left, top } = getGridLayout(bounds.width, bounds.height);
   const localX = pointerX - left;
   const localY = pointerY - top;
@@ -766,6 +854,7 @@ function render() {
   context.restore();
 
   drawRuleHud(width);
+  drawTutorialTip(width);
 
   if (invalidFlashTimer > 0) {
     const flashOpacity = (invalidFlashTimer / INVALID_FLASH_DURATION) * 0.32;
