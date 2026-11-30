@@ -29,16 +29,14 @@ const LEVEL_CONFIGS = Object.freeze([
   }),
   Object.freeze({
     number: 2,
-    rows: 20,
-    cols: 20,
+    rows: 6,
+    cols: 6,
     rules: Object.freeze([
-      Rule.EVEN,
-      Rule.ODD,
-      Rule.MULTIPLES_OF_3,
       Rule.PRIME,
+      Rule.MULTIPLES_OF_3,
       Rule.GT_5_AND_LT_10,
     ]),
-    movesPerRuleShift: 5,
+    movesPerRuleShift: 3,
     tutorial: false,
   }),
 ]);
@@ -740,7 +738,7 @@ function getHudLayout(width) {
   const buttonWidth = 48;
   const buttonHeight = 17;
   const buttonGap = 6;
-  const buttonCount = level >= 2 ? 3 : 2;
+  const buttonCount = 3;
   const buttonStride = buttonWidth + buttonGap;
   const actionStartX = panelX + panelWidth - 10 - buttonWidth * buttonCount - buttonGap * (buttonCount - 1);
 
@@ -760,6 +758,12 @@ function getHudLayout(width) {
       height: buttonHeight,
     },
     passButton: {
+      x: actionStartX + buttonStride,
+      y: panelY + 73,
+      width: buttonWidth,
+      height: buttonHeight,
+    },
+    levelTwoButton: {
       x: actionStartX + buttonStride,
       y: panelY + 73,
       width: buttonWidth,
@@ -800,6 +804,7 @@ function drawRuleHud(width) {
     contentWidth,
     undoButton,
     passButton,
+    levelTwoButton,
     restartButton,
   } = getHudLayout(width);
   const columnWidth = contentWidth / 3;
@@ -881,6 +886,8 @@ function drawRuleHud(width) {
   drawHudButton(undoButton, "UNDO", moveHistory.length > 0);
   if (level >= 2) {
     drawHudButton(passButton, "PASS", true);
+  } else {
+    drawHudButton(levelTwoButton, "LEVEL 2", true);
   }
   drawHudButton(restartButton, "RESTART", true);
 }
@@ -1111,6 +1118,18 @@ function handlePointerDown(event) {
     pointerY >= hud.passButton.y && pointerY <= hud.passButton.y + hud.passButton.height
   ) {
     passTurn();
+    return;
+  }
+  if (
+    level === 1 &&
+    pointerX >= hud.levelTwoButton.x && pointerX <= hud.levelTwoButton.x + hud.levelTwoButton.width &&
+    pointerY >= hud.levelTwoButton.y && pointerY <= hud.levelTwoButton.y + hud.levelTwoButton.height
+  ) {
+    const levelTwoConfig = LEVEL_CONFIGS.find((config) => config.number === 2);
+    if (levelTwoConfig === undefined) {
+      throw new RangeError("Level 2 is not configured.");
+    }
+    startLevel(levelTwoConfig, true);
     return;
   }
   if (
